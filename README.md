@@ -81,7 +81,8 @@ limitations, and replaying a previous run locally.
 
 An optional, manually triggered [Copilot POC](docs/antithesis-copilot-poc.md)
 analyzes an existing run using a personal Copilot allowance. It only saves an
-unverified report artifact; it cannot create issues/PRs or launch paid tests.
+unverified analysis ticket and supporting artifact; it cannot create PRs or
+launch paid tests.
 
 ## Upstreams
 

@@ -1,7 +1,7 @@
 # Copilot POC
 
 Analyze an existing Antithesis run using your personal Copilot allowance.
-The result is a report for review. No issues, PRs or paid runs are created.
+The result is a GitHub ticket for review. No PRs or paid runs are created.
 
 ## Set up once
 
@@ -21,8 +21,10 @@ Once the workflow is on `main`:
 1. Open **Actions → Antithesis Copilot POC → Run workflow**.
 2. Enter a completed **Antithesis run ID**, such as `45625243551`,
    not the evidence collector's run ID.
-3. Download the `antithesis-copilot-poc-…` artifact and read **`analysis.md`**.
-   Evidence, context, status and available usage statistics are included.
+3. Open the **publish** job's summary and follow the analysis ticket link.
+   Rerunning analysis updates the same ticket for that source run attempt,
+   preserving notes outside the generated section. Supporting evidence and usage
+   remain in the `antithesis-copilot-poc-…` artifact.
 
 Or use:
 
@@ -39,6 +41,8 @@ gh workflow run antithesis-copilot-poc.yaml -f run_id=45625243551
   Source excerpts come from the tested commit; pinned image contents still
   require separate verification.
 - Treat the analysis as a suggestion to investigate, not a confirmed fix.
+- Ticket publishing uses the built-in Actions token in a separate job.
+  Your personal Copilot token needs no extra permissions.
 
 Local checks, without an AI request:
 

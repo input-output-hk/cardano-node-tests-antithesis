@@ -21,6 +21,8 @@ jobs:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      artifact_id: ${{ steps.archive.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -88,6 +90,7 @@ jobs:
             --output "$RUNNER_TEMP/copilot-analysis"
 
       - name: Archive POC report and evidence
+        id: archive
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -108,4 +111,34 @@ jobs:
           if [[ -f "$RUNNER_TEMP/copilot-analysis/status.md" ]]; then
             cat "$RUNNER_TEMP/copilot-analysis/status.md" >> "$GITHUB_STEP_SUMMARY"
           fi
-          echo 'Download the POC artifact to review the unverified analysis and usage. No issue, PR or paid run was created.' >> "$GITHUB_STEP_SUMMARY"
+          echo 'The publish job links the analysis ticket. Supporting evidence and usage remain in the artifact. No PR or paid run was created.' >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: analyze
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          artifact-ids: ${{ needs.analyze.outputs.artifact_id }}
+          path: ${{ runner.temp }}/copilot-report
+          merge-multiple: true
+
+      - name: Create or update analysis ticket
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/publish-antithesis-analysis.py \
+            --evidence "$RUNNER_TEMP/copilot-report/copilot-evidence/evidence.json" \
+            --analysis "$RUNNER_TEMP/copilot-report/copilot-analysis/analysis.md" \
+            --analysis-run "$GITHUB_RUN_ID" \
+            --analysis-attempt "$GITHUB_RUN_ATTEMPT"
