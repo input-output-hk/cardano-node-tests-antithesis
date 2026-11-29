@@ -56,6 +56,56 @@ class CopilotPOC(unittest.TestCase):
         self.assertIn("runtime images are pinned", prompt)
         self.assertIn("Restricted Tracer logs", prompt)
 
+    def test_composer_completion_diagnostic_does_not_manufacture_a_start_state(self):
+        diagnostic = {
+            "command_name": "governance/eventually_treasury_withdrawal.py",
+            "error": "Test command with non-zero weight was not started/finished",
+        }
+        self.bundle["properties"][0]["counterexamples"] = [[diagnostic, diagnostic]]
+        # A separate entry witness must remain available, without being turned
+        # into a successful completion of this command on every timeline.
+        self.bundle["properties"].append(
+            {
+                "group_id": "treasury_withdrawal_recovery entered",
+                "passed": True,
+                "example_count": 9,
+            }
+        )
+        self.prepare()
+        facts = poc.lifecycle_gaps(self.bundle["properties"])
+        self.assertEqual(len(facts), 1)
+        self.assertEqual(facts[0]["start_from_diagnostic"], "unknown")
+        self.assertEqual(facts[0]["completion_from_diagnostic"], "not_confirmed")
+        prompt = (self.output / "prompt.txt").read_text()
+        self.assertIn('"start_from_diagnostic":"unknown"', prompt)
+        self.assertIn("treasury_withdrawal_recovery entered", prompt)
+
+    def test_other_failures_and_passing_examples_do_not_become_lifecycle_gaps(self):
+        record = {"command_name": "governance/first_setup.py", "error": "exit code 1"}
+        self.assertEqual(
+            poc.lifecycle_gaps(
+                [
+                    {
+                        "passed": False,
+                        "counterexamples": [[record]],
+                    }
+                ]
+            ),
+            [],
+        )
+        record["error"] = "Test command with non-zero weight was not started/finished"
+        self.assertEqual(
+            poc.lifecycle_gaps(
+                [
+                    {
+                        "passed": True,
+                        "examples": [[record]],
+                    }
+                ]
+            ),
+            [],
+        )
+
     def test_missing_tested_commit_does_not_substitute_head_or_read_source(self):
         self.bundle["test"].pop("tested_commit")
         self.evidence.write_text(json.dumps(self.bundle))

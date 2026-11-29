@@ -26,6 +26,12 @@ platform diagnostics, and infrastructure failures. passed:false alone is not a p
 State confirmed facts first, then hypotheses with confidence and supporting record IDs.
 Reference source paths and line numbers only when supplied. Missing or truncated evidence
 must stay unknown. Never claim a particular blocked call without direct evidence.
+The composer diagnostic "was not started/finished" means completion was not confirmed.
+It does NOT distinguish a command that never started from one that started but did not
+finish. Quote it as "not started or not finished"; never shorten it to "never started",
+"unstarted", or "not scheduled" without separate command-specific evidence. An entered
+assertion proves that command executed at least once; it does not prove completion or
+identify which timeline completed. A missing exit assertion does not prove a timeout.
 The tested commit may differ from the workflow head. Its source is candidate context only:
 runtime images are pinned and may have been built from an earlier commit. Unless image
 build provenance is supplied, do not claim these driver sources ran in the tested image.
@@ -42,6 +48,38 @@ steps, Evidence gaps. Do not promise a green run. Do not create issues/PRs or pa
 def clipped(value, limit):
     text = json.dumps(value, ensure_ascii=True, separators=(",", ":"))
     return text if len(text) <= limit else text[:limit] + "\n[TRUNCATED]"
+
+
+def lifecycle_gaps(properties):
+    """Clarify only the composer's exact diagnostic, without inventing start state."""
+    commands = set()
+
+    def visit(value):
+        if isinstance(value, dict):
+            if value.get(
+                "error"
+            ) == "Test command with non-zero weight was not started/finished" and isinstance(
+                value.get("command_name"), str
+            ):
+                commands.add(value["command_name"])
+            for nested in value.values():
+                visit(nested)
+        elif isinstance(value, list):
+            for nested in value:
+                visit(nested)
+
+    for prop in properties:
+        if prop.get("passed") is False:
+            visit(prop.get("counterexamples", []))
+    return [
+        {
+            "command": command,
+            "completion_from_diagnostic": "not_confirmed",
+            "start_from_diagnostic": "unknown",
+            "meaning": "not started or not finished; inspect separate entry/exit evidence",
+        }
+        for command in sorted(commands)
+    ]
 
 
 def prepare(evidence, source, output):
@@ -74,6 +112,8 @@ def prepare(evidence, source, output):
     ]
     sections = [
         INSTRUCTIONS,
+        "COMPOSER LIFECYCLE CLARIFICATIONS (derived only from the exact diagnostic):\n"
+        + clipped(lifecycle_gaps(properties), 2000),
         "NONPASSING RECORDS (bounded):\n" + clipped(failed, 16_000),
         "RUN METADATA AND GAPS (bounded):\n" + clipped(facts, 10_000),
         "PROPERTY INVENTORY (bounded):\n" + clipped(inventory, 8000),
