@@ -1,7 +1,8 @@
 # Copilot POC
 
-Analyze an existing Antithesis run using your personal Copilot allowance.
-The result is a GitHub ticket for review. No PRs or paid runs are created.
+When an Antithesis workflow on `main` fails or times out, Copilot automatically
+analyzes its available evidence and creates or updates a GitHub ticket.
+Successful and cancelled runs are skipped. No PRs or paid runs are created.
 
 ## Set up once
 
@@ -14,9 +15,13 @@ The result is a GitHub ticket for review. No PRs or paid runs are created.
 Copilot Free quotas apply. Check your allowance and spending settings before use.
 [GitHub authentication guide](https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli).
 
-## Try it
+## Read the result or replay a run
 
-Once the workflow is on `main`:
+The ticket appears in **Issues**. The **Antithesis Copilot POC** workflow's
+**publish** job also links to it. Analysis starts after Antithesis completes;
+its own evidence collection does not need to wait for the separate collector.
+
+To analyze an older run manually:
 
 1. Open **Actions → Antithesis Copilot POC → Run workflow**.
 2. Enter a completed **Antithesis run ID**, such as `45625243551`,
@@ -35,7 +40,7 @@ gh workflow run antithesis-copilot-poc.yaml -f run_id=45625243551
 ## Keep in mind
 
 - One tool-free response, a five-minute timeout, and no automatic retry.
-  The timeout is not a billing cap.
+  Each automatic analysis uses your Copilot allowance; the timeout is not a billing cap.
 - Conway and Leios tests stay unchanged.
 - Missing logs, expired artifacts and truncated context limit the diagnosis.
   Source excerpts come from the tested commit; pinned image contents still

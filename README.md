@@ -79,8 +79,9 @@ paid runs. Missing or restricted evidence is explicitly recorded.
 See [the collector guide](docs/antithesis-evidence.md) for artifact contents,
 limitations, and replaying a previous run locally.
 
-An optional, manually triggered [Copilot POC](docs/antithesis-copilot-poc.md)
-analyzes an existing run using a personal Copilot allowance. It only saves an
+The [Copilot POC](docs/antithesis-copilot-poc.md) automatically analyzes failed
+or timed-out Antithesis runs on `main` using a personal Copilot allowance.
+Manual replay is also available. It saves an
 unverified analysis ticket and supporting artifact; it cannot create PRs or
 launch paid tests.
 
