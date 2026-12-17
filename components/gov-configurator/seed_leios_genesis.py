@@ -6,10 +6,70 @@ import json
 import pathlib
 import subprocess
 import sys
+from decimal import Decimal
 
 import cbor2
 
 CLI = "cardano-cli-leios"
+
+
+def scale_periods(shelley_spec: pathlib.Path, dijkstra_spec: pathlib.Path) -> None:
+    """Keep the upstream 1/4/7-slot periods when using sub-second testnet slots."""
+    slot_ms = Decimal(str(json.loads(shelley_spec.read_text())["slotLength"])) * 1000
+    if slot_ms <= 0 or slot_ms != int(slot_ms):
+        msg = "Leios timing requires positive whole-millisecond slots"
+        raise ValueError(msg)
+    data = json.loads(dijkstra_spec.read_text())
+    periods = {
+        "leiosAnnouncementPeriodLength": 1,
+        "leiosVotePeriodLength": 4,
+        "leiosDiffusionPeriodLength": 7,
+    }
+    for field, slots in periods.items():
+        if data.get(field) != slots * 1000:
+            msg = f"unreviewed upstream Leios period: {field}"
+            raise ValueError(msg)
+        data[field] = slots * int(slot_ms)
+    temporary = dijkstra_spec.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data))
+    temporary.replace(dijkstra_spec)
+
+
+def verify_seeded(genesis_path: pathlib.Path, nodes: pathlib.Path, pool_count: int) -> None:
+    """Verify cardonnay's complete genesis pool registrations without rewriting them."""
+    genesis = json.loads(genesis_path.read_text())
+    modern = genesis.get("extraConfig", {}).get("stakePools", {}).get("data")
+    legacy = genesis.get("staking", {}).get("pools", {})
+    if modern is not None and legacy:
+        msg = "conflicting genesis pool injection sources"
+        raise ValueError(msg)
+    pools = modern if modern is not None else legacy
+    if len(pools) != pool_count:
+        msg = "genesis pool count differs from the producer count"
+        raise ValueError(msg)
+    for index in range(1, pool_count + 1):
+        pool = nodes / f"node-pool{index}"
+        pool_id = subprocess.check_output(
+            [
+                CLI,
+                "dijkstra",
+                "stake-pool",
+                "id",
+                "--cold-verification-key-file",
+                str(pool / "cold.vkey"),
+                "--output-format",
+                "hex",
+            ],
+            text=True,
+        ).strip()
+        expected = certificate_key(pool / "register.cert", pool / "bls.vkey", pool_id)
+        actual = pools[pool_id].get("blsKey") or {}
+        if (
+            actual.get("blsPubKey") != expected["leiosPubKey"]
+            or actual.get("blsPossessionProof") != expected["leiosPossessionProof"]
+        ):
+            msg = "genesis voting key/proof differs from the producer registration"
+            raise ValueError(msg)
 
 
 def certificate_key(
@@ -113,4 +173,11 @@ def seed(genesis_path: pathlib.Path, nodes: pathlib.Path, pool_count: int, magic
 
 
 if __name__ == "__main__":
-    seed(pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]))
+    if sys.argv[1] == "--scale-periods":
+        scale_periods(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]))
+    elif sys.argv[1] == "--verify":
+        verify_seeded(pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3]), int(sys.argv[4]))
+    else:
+        seed(
+            pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+        )

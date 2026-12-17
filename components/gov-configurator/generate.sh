@@ -45,6 +45,11 @@ SECURITY_PARAM="${SECURITY_PARAM:?must be set (see docker-compose.yaml)}"
 EPOCH_LENGTH=$((SECURITY_PARAM * 100))
 GEN_ROOT=/work/cdny
 
+# Conway retains its stable system toolchain.
+if (( PROTOCOL_VERSION >= 12 )); then
+    export PATH="/opt/leios-tools/bin:$PATH"
+fi
+
 # Generate once per volume lifetime. Every `docker compose up` starts
 # this one-shot service again; without this guard it would regenerate a
 # fresh genesis on each `up` and desync from already-running nodes.
@@ -120,6 +125,16 @@ if [ -f "$SPEC" ]; then
     echo "genesis spec: securityParam=${SECURITY_PARAM} epochLength=${EPOCH_LENGTH}"
 fi
 
+# The new ledger enforces 3*announcement + vote + diffusion before an RB can
+# certify its parent's EB. Its one-second-slot defaults total 14 seconds: 70
+# of our 0.2s slots, versus an expected RB every 10 slots. Preserve the upstream
+# period lengths in slots (1/4/7), rather than making certification vanishingly
+# rare on this fast testnet. Conway never reads or changes these parameters.
+if [ "$PROTOCOL_VERSION" -ge 12 ]; then
+    python3 /seed_leios_genesis.py --scale-periods "$SPEC" \
+        "${SCRIPT_DIR}/genesis.dijkstra.spec.json"
+fi
+
 # ---------------------------------------------------------------------
 # 2. Patch the materialized start script:
 #    a) force NUM_POOLS,
@@ -134,17 +149,28 @@ sed -i '/if \[ "\$NUM_POOLS" -lt 3 \]; then/,/^  fi$/d' "$START"
 # Replace the body of main() with the generation-only prefix (mirrors
 # the real main up to create_dreps_files; drops bft, supervisor, the
 # cluster scripts, node start, on-chain registration and tx-generator).
-awk '
+awk -v leios="$((PROTOCOL_VERSION >= 12))" '
 /^main\(\) \{/ {
     print "main() {"
     print "  initialize_globals"
-    print "  setup_state_cluster \"${STATE_CLUSTER}/create_staked\""
+    if (leios) {
+        print "  setup_state_cluster \"$TESTNET_DATA_DIR\""
+    } else {
+        print "  setup_state_cluster \"${STATE_CLUSTER}/create_staked\""
+    }
     print "  create_genesis"
     print "  create_committee_keys_in_genesis"
     print "  create_genesis_utxos"
     print "  get_genesis_data"
-    print "  edit_node_configs"
-    print "  create_pools_files"
+    if (leios) {
+        print "  create_pools_files"
+        print "  inject_pools_into_genesis"
+        print "  get_genesis_hashes"
+        print "  edit_node_configs"
+    } else {
+        print "  edit_node_configs"
+        print "  create_pools_files"
+    }
     print "  create_dreps_files"
     print "  : > \"$START_CLUSTER_STATUS\""
     print "  echo \"Genesis + governance assets generated (generation-only)\""
@@ -168,27 +194,12 @@ STATE="${GEN_ROOT}/state-cluster0"
 [ -d "${STATE}/governance_data" ] || { echo "governance_data not generated" >&2; exit 1; }
 [ -f "${STATE}/shelley/genesis.json" ] || { echo "shelley genesis missing" >&2; exit 1; }
 
-# cardonnay's own create_pools_files (called above via "$START") already
-# has a PROTOCOL_VERSION>=12 BLS-key-gen step, but it's gated behind its
-# own has_bls_support() check, which probes THIS container's bundled
-# cardano-node - the stable release, not the Leios-patched one that
-# actually runs in p1/p2/p3 - so it always fails here and silently skips
-# BLS key generation. Key generation itself needs no Leios-specific
-# runtime. Use the pinned Leios CLI for both generation and registration
-# proofs, instead of relying on that gate or the stable CLI's partial
-# Dijkstra support.
+# The modern Leios generator injects the complete pool registrations before
+# snapshots exist. Verify the staged keys/proofs; do not overwrite its keys or
+# discard metadata, relay or stake parameters when adapting genesis layouts.
 if [ "$PROTOCOL_VERSION" -ge 12 ]; then
-    echo "PROTOCOL_VERSION >= 12: generating BLS keys (Leios mode)"
-    for ((i = 1; i <= NUM_POOLS; i++)); do
-        cardano-cli-leios dijkstra node key-gen-BLS \
-            --verification-key-file "${STATE}/nodes/node-pool${i}/bls.vkey" \
-            --signing-key-file "${STATE}/nodes/node-pool${i}/bls.skey"
-    done
-    # Register the key and its CLI-generated proof before the initial stake
-    # snapshots are constructed. On-chain updates leave the committee keyless
-    # for several epochs, beyond short Antithesis recovery histories.
-    python3 /seed_leios_genesis.py "${STATE}/shelley/genesis.json" \
-        "${STATE}/nodes" "$NUM_POOLS" "$NETWORK_MAGIC"
+    python3 /seed_leios_genesis.py --verify "${STATE}/shelley/genesis.json" \
+        "${STATE}/nodes" "$NUM_POOLS"
 fi
 
 # ---------------------------------------------------------------------

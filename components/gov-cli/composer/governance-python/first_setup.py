@@ -52,10 +52,7 @@ SPECIAL_DELEGATED = DREP_DELEGATED
 
 
 def _leios_public_key(params: dict) -> str | None:
-    # Pinned prototype schema, then the newer BLS key-with-epoch schema.
-    legacy = (params.get("spsLeiosKey") or {}).get("leiosPubKey")
-    modern = ((params.get("spsBlsKey") or {}).get("bksKey") or {}).get("blsPubKey")
-    return legacy or modern
+    return bls.public_key(params)
 
 
 def _leios_pool_keys(cluster: clusterlib.ClusterLib, *, confirm: bool = False) -> bool:
@@ -76,7 +73,18 @@ def _leios_pool_keys(cluster: clusterlib.ClusterLib, *, confirm: bool = False) -
                 raise ValueError(msg)
             pool_id = cluster.g_stake_pool.get_stake_pool_id(cold_vkey_file=pool / "cold.vkey")
             info = cluster.g_query.get_pool_state(pool_id)
-            if _leios_public_key(info.pool_params) != vkey[2:].hex():
+            params = info.pool_params
+            if not params:
+                # The stable clusterlib parser predates the new direct pool-state
+                # layout. Conway keeps that library; query the Leios JSON explicitly.
+                raw = json.loads(
+                    cluster.g_query.query_cli(["pool-state", "--stake-pool-id", pool_id])
+                )
+                if not isinstance(raw, dict) or len(raw) != 1:
+                    msg = "unexpected Leios pool-state response"
+                    raise ValueError(msg)
+                params = next(iter(raw.values()))
+            if _leios_public_key(params) != vkey[2:].hex():
                 msg = f"pool {index} voting key was not seeded in genesis"
                 raise ValueError(msg)
         sdk.sometimes(True, "leios_pool_keys_active" if confirm else "leios_pool_keys_seeded")

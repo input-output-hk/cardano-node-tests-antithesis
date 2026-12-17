@@ -20,6 +20,16 @@ ROOT = g.GOV / "leios_bls"
 COVERAGE = "leios_bls_registered_immutable"
 
 
+def public_key(params: dict) -> str | None:
+    """Legacy and current prototype pool-state encodings."""
+    if not isinstance(params, dict):
+        msg = "unknown pool parameter encoding"
+        raise TypeError(msg)
+    legacy = (params.get("spsLeiosKey") or {}).get("leiosPubKey")
+    key_state = params.get("blsKey") or params.get("spsBlsKey") or {}
+    return legacy or (key_state.get("bksKey") or {}).get("blsPubKey")
+
+
 def enabled() -> bool:
     return os.environ.get("LEIOS_BLS_CHECKS") == "true" and leios.enabled()
 
@@ -236,8 +246,9 @@ def observe(cluster: clusterlib.ClusterLib, state: dict) -> bool:
         raise ValueError(msg)
     if not pools:
         return False
-    params = next(iter(pools.values()))["poolParams"]
-    key = params["spsLeiosKey"]["leiosPubKey"]
+    record = next(iter(pools.values()))
+    params = record.get("poolParams", record)
+    key = public_key(params)
     if not isinstance(key, str) or len(bytes.fromhex(key)) != 96:
         msg = "unknown immutable BLS key encoding"
         raise ValueError(msg)

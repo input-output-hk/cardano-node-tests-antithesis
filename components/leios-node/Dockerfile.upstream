@@ -1,0 +1,7 @@
+# Runtime closure of one immutable upstream node revision. Conway has its own image.
+FROM debian:bookworm-slim
+ARG NODE_REV
+LABEL io.cardano.leios.node-revision="${NODE_REV}"
+COPY nix/store /nix/store
+COPY cardano-node /usr/local/bin/cardano-node
+ENTRYPOINT ["/usr/local/bin/cardano-node"]

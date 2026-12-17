@@ -1,5 +1,6 @@
 # Governance test properties
 
+
 Every assertion the `gov-cli` drivers emit, so "what's actually tested" is
 answerable by reading this file instead of grepping
 `components/gov-cli/composer/governance-python/`.
@@ -534,7 +535,10 @@ their validity bound (at most 1500 slots, or one epoch if shorter) is immutable,
 allowing fresh attempts without an unbounded journal. After the first complete
 witness, submission stops and the retained outputs continue to be checked.
 
-EB references hash the whole signed transaction, not its transaction id. The
+EB references hash the block-format transaction, not its transaction id. For
+the current CLI's three-element signed format, the known-valid inclusion flag
+is appended while preserving all component bytes. Legacy four-element bytes
+are retained unchanged. The
 observer reconstructs the complete ordered EB body's CBOR and hashes it,
 linking membership to the exact EB hash without guessing from timestamps.
 It requires `LeiosCertifiedAndAnnounced`, which carries the actual constructed
@@ -639,7 +643,7 @@ observation, including on repeated invocations after earlier proposals expire.
 Enabled only by workflow input `leios_storage: true` with `mode: leios`.
 Conway, scheduled runs and ordinary Leios runs emit none of these properties,
 including wrapper assertions. `leios-latest` is rejected because its SQLite
-schema can differ from the pinned prototype's single `leios.db`.
+schema can differ from the pinned prototype's `leios.imm.db` and `leios.vol.db`.
 
 The workload observes a dedicated **non-producing**, faulted `storage-node`.
 The observer reads that node's socket and database through a read-only mount.
@@ -650,6 +654,9 @@ or completion flag. The two scenarios share only the stateless payment builder.
 Producer traces establish the actual certified RB's ancestry at this node's
 immutable tip. SQLite rows must reconstruct the announced nonempty EB hash;
 each closure transaction must match its referenced serialized hash and size.
+The immutable partition's wire body hash and big-endian transaction boundaries
+are checked against every concatenated transaction. Integrity checks cover both
+partitions, including live WAL data.
 The first such fingerprint becomes a permanent baseline. In the opt-in scenario,
 `first_setup` must verify this baseline before returning: Antithesis suppresses
 faults and other commands until that first command completes. Preparation uses

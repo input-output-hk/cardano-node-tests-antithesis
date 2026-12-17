@@ -23,6 +23,46 @@ SPEC.loader.exec_module(genesis)
 
 
 class LeiosGenesis(unittest.TestCase):
+    def test_fast_periods_preserve_slot_counts_and_other_parameters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            shelley, dijkstra = root / "shelley.json", root / "dijkstra.json"
+            shelley.write_text('{"slotLength":0.2}')
+            original = {
+                "leiosAnnouncementPeriodLength": 1000,
+                "leiosVotePeriodLength": 4000,
+                "leiosDiffusionPeriodLength": 7000,
+                "leiosQuorumStakeThreshold": 0.75,
+                "perasCertBoost": 0,
+            }
+            dijkstra.write_text(json.dumps(original))
+            genesis.scale_periods(shelley, dijkstra)
+            result = json.loads(dijkstra.read_text())
+            self.assertEqual(
+                [
+                    result.pop(k)
+                    for k in (
+                        "leiosAnnouncementPeriodLength",
+                        "leiosVotePeriodLength",
+                        "leiosDiffusionPeriodLength",
+                    )
+                ],
+                [200, 800, 1400],
+            )
+            self.assertEqual(result, {"leiosQuorumStakeThreshold": 0.75, "perasCertBoost": 0})
+            self.assertEqual((3 * 200 + 800 + 1400) // 200, 14)
+
+    def test_changed_upstream_period_does_not_get_silently_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            shelley, dijkstra = root / "shelley.json", root / "dijkstra.json"
+            shelley.write_text('{"slotLength":0.2}')
+            dijkstra.write_text('{"leiosAnnouncementPeriodLength":900}')
+            before = dijkstra.read_bytes()
+            with self.assertRaisesRegex(ValueError, "unreviewed"):
+                genesis.scale_periods(shelley, dijkstra)
+            self.assertEqual(dijkstra.read_bytes(), before)
+
     def setUp(self):
         self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.pool = self.root / "nodes/node-pool1"
@@ -134,6 +174,46 @@ class LeiosGenesis(unittest.TestCase):
             dockerfile = (components / component / "Dockerfile").read_text()
             revisions.append(re.search(r"^ARG LEIOS_NODE_REV=([a-f0-9]{40})$", dockerfile, re.M)[1])
         self.assertEqual(revisions[0], revisions[1])
+
+    def modern(self):
+        data = copy.deepcopy(self.original)
+        pool = data["staking"]["pools"].pop(self.pool_id)
+        pool["metadata"] = {"url": "https://example.com/pool.json", "hash": "00" * 32}
+        pool["blsKey"] = {"blsPubKey": self.key.hex(), "blsPossessionProof": self.proof.hex()}
+        data["extraConfig"] = {"stakePools": {"data": {self.pool_id: pool}}}
+        self.path.write_text(json.dumps(data))
+        (self.pool / "register.cert").write_text(
+            json.dumps({"cborHex": cbor2.dumps(self.cert).hex()})
+        )
+        return data
+
+    def verify(self):
+        with mock.patch.object(
+            genesis.subprocess, "check_output", return_value=self.pool_id + "\n"
+        ):
+            genesis.verify_seeded(self.path, self.root / "nodes", 1)
+
+    def test_modern_registration_is_verified_without_rewriting_metadata_or_keys(self):
+        self.modern()
+        before = self.path.read_bytes()
+        self.verify()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_modern_genesis_wrong_proof_is_rejected(self):
+        data = self.modern()
+        data["extraConfig"]["stakePools"]["data"][self.pool_id]["blsKey"]["blsPossessionProof"] = (
+            "00" * 48
+        )
+        self.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "key/proof"):
+            self.verify()
+
+    def test_conflicting_pool_injections_are_rejected(self):
+        data = self.modern()
+        data["staking"]["pools"] = self.original["staking"]["pools"]
+        self.path.write_text(json.dumps(data))
+        with self.assertRaisesRegex(ValueError, "conflicting"):
+            self.verify()
 
 
 if __name__ == "__main__":

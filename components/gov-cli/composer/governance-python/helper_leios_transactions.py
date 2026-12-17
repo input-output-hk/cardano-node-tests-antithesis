@@ -74,7 +74,16 @@ def account(cluster: clusterlib.ClusterLib, name: str) -> clusterlib.AddressReco
 
 
 def tx_reference(signed: pathlib.Path) -> tuple[str, int]:
+    """Block-format reference for this suite's known-valid payments and Plutus spends."""
     raw = bytes.fromhex(json.loads(signed.read_text())["cborHex"])
+    # Current Dijkstra CLI writes [body,witnesses,auxiliary_data] for the
+    # mempool. serializeTxForLeios appends the known-valid inclusion flag.
+    # Preserve component bytes; decoding/re-encoding would change annotations.
+    if raw[:1] == b"\x83":
+        raw = b"\x84" + raw[1:] + b"\xf5"
+    elif raw[:1] != b"\x84":
+        msg = "unsupported signed Leios transaction encoding"
+        raise ValueError(msg)
     return hashlib.blake2b(raw, digest_size=32).hexdigest(), len(raw)
 
 

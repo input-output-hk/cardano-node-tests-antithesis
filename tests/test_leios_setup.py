@@ -31,6 +31,10 @@ class LeiosBootstrap(unittest.TestCase):
             "01" * 96,
         )
         self.assertIsNone(setup._leios_public_key({"spsBlsKey": None}))
+        self.assertEqual(
+            setup._leios_public_key({"blsKey": {"bksKey": {"blsPubKey": "02" * 96}}}),
+            "02" * 96,
+        )
 
     def fixture(self, major=12):
         temporary = tempfile.TemporaryDirectory()
@@ -83,6 +87,29 @@ class LeiosBootstrap(unittest.TestCase):
             self.assertFalse(setup._leios_pool_keys(cluster))
         sdk.unreachable.assert_called_once_with("leios_pool_keys_setup_failed")
         cluster.cli.assert_not_called()
+
+    def test_direct_pool_state_is_checked_when_stable_parser_has_no_params(self):
+        cluster = self.fixture()
+        cluster.g_query.get_pool_state.return_value = mock.Mock(pool_params={})
+        cluster.g_query.query_cli.return_value = json.dumps(
+            {"pool": {"blsKey": {"bksKey": {"blsPubKey": "01" * 96}}}}
+        )
+        with mock.patch.object(setup, "sdk"):
+            self.assertTrue(setup._leios_pool_keys(cluster))
+
+    def test_future_direct_key_is_not_active_genesis_evidence(self):
+        cluster = self.fixture()
+        cluster.g_query.get_pool_state.return_value = mock.Mock(pool_params={})
+        cluster.g_query.query_cli.return_value = json.dumps(
+            {
+                "pool": {
+                    "blsKey": None,
+                    "futureStakePoolParams": {"blsKey": {"bksKey": {"blsPubKey": "01" * 96}}},
+                }
+            }
+        )
+        with mock.patch.object(setup, "sdk"):
+            self.assertFalse(setup._leios_pool_keys(cluster))
 
     def test_pending_key_does_not_pass_active_confirmation(self):
         cluster = self.fixture()

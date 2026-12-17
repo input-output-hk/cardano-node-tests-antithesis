@@ -21,13 +21,14 @@
 # :latest tag). cardano-cli has no dockerImage flake output, so its
 # runtime closure (glibc, libsodium, gmp, ...) is copied alongside the
 # binary rather than just the binary itself.
+ARG LEIOS_NODE_REV=b9c1dbea7dd2affa4fe06403720c09ffcdcc2c13
 FROM nixos/nix:2.24.9 AS leios-cli-builder
 RUN printf 'experimental-features = nix-command flakes\nextra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=\nextra-substituters = https://cache.iog.io/\n' \
     >> /etc/nix/nix.conf
 
 # Keep in sync with docker-compose.yaml's NODE_IMAGE Leios-mode pin -
 # both must come from the same commit.
-ARG LEIOS_NODE_REV=6a540bd43a83e697fd662b973f7e99cee02a59fb
+ARG LEIOS_NODE_REV
 
 RUN CLI_OUT=$(nix build --accept-flake-config --no-write-lock-file --no-link --print-out-paths \
         "github:IntersectMBO/cardano-node?ref=${LEIOS_NODE_REV}#cardano-cli") && \
@@ -37,6 +38,8 @@ RUN CLI_OUT=$(nix build --accept-flake-config --no-write-lock-file --no-link --p
     ln -s "${CLI_OUT}/bin/cardano-cli" /out/cardano-cli-leios
 
 FROM debian:bookworm-slim
+ARG LEIOS_NODE_REV
+LABEL io.cardano.leios.node-revision="${LEIOS_NODE_REV}"
 
 ARG NODE_VERSION=11.0.1
 ARG CLUSTERLIB_VERSION=0.10.5
@@ -50,7 +53,8 @@ RUN apt-get update && \
         curl \
         jq \
         python3 \
-        python3-pip && \
+        python3-pip \
+        python3-venv && \
     rm -rf /var/lib/apt/lists/*
 
 # Download cardano-cli from the official GitHub release.
@@ -77,6 +81,16 @@ RUN printf '#!/usr/bin/env bash\nif [ "$1" = "dijkstra" ]; then\n  exec /usr/loc
 # it - bump this deliberately, like CARDONNAY_VERSION in gov-configurator.
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
         "cardano-clusterlib==${CLUSTERLIB_VERSION}"
+
+# Only explicit dijkstra-python callers use the newer clusterlib. Its CLI
+# comes from the same source revision as the Leios node, never a separate release.
+RUN python3 -m venv /opt/dijkstra-tools
+COPY dijkstra-requirements.txt /opt/dijkstra-tools/requirements.txt
+RUN /opt/dijkstra-tools/bin/pip install --no-cache-dir --require-hashes \
+      -r /opt/dijkstra-tools/requirements.txt && \
+    ln -s /usr/local/bin/cardano-cli-leios /opt/dijkstra-tools/bin/cardano-cli
+COPY dijkstra-python /usr/local/bin/dijkstra-python
+RUN chmod 0755 /usr/local/bin/dijkstra-python
 
 # Becomes the live composer template at /opt/antithesis/test/v1/governance.
 COPY composer/governance-python /opt/antithesis/test/v1/governance

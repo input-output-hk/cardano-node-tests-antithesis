@@ -9,6 +9,7 @@ import importlib
 import pathlib
 import runpy
 import sqlite3
+import struct
 import sys
 import tempfile
 import unittest
@@ -31,6 +32,85 @@ CREATE TABLE ebs(ebSlot INTEGER, ebHashBytes BLOB, missingTxCount INTEGER);
 CREATE TABLE ebTxs(ebHashBytes BLOB,txOffset INTEGER,txHashBytes BLOB,txBytesSize INTEGER);
 CREATE TABLE txs(txHashBytes BLOB PRIMARY KEY,txBytes BLOB,txBytesSize INTEGER);
 """
+
+PARTITION_SCHEMA = """
+CREATE TABLE ebs(ebSlot INTEGER, ebHashBytes BLOB, ebBytesSize INTEGER);
+CREATE TABLE ebBodies(ebHashBytes BLOB PRIMARY KEY,txBounds BLOB,body BLOB);
+CREATE TABLE ebClosures(ebHashBytes BLOB PRIMARY KEY,txs BLOB);
+"""
+
+
+class PartitionedSQLiteEvidence(unittest.TestCase):
+    def setUp(self):
+        self.root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / "leios.imm.db"
+        self.writer = sqlite3.connect(self.path)
+        self.addCleanup(self.writer.close)
+        self.writer.execute("PRAGMA journal_mode=WAL")
+        self.writer.executescript(PARTITION_SCHEMA)
+        self.raw = b"firsttx", b"secondtx"
+        hashes = [hashlib.blake2b(raw, digest_size=32).digest() for raw in self.raw]
+        # Literal pinned wire layout: definite map, two 32-byte hashes, sizes 7 and 8.
+        self.body = b"\xa2\x58\x20" + hashes[0] + b"\x07\x58\x20" + hashes[1] + b"\x08"
+        self.eb = hashlib.blake2b(self.body, digest_size=32).digest()
+        self.proof = {
+            "eb_slot": 80,
+            "cert_slot": 100,
+            "certifying_rb": "rb",
+            "eb_hash": self.eb.hex(),
+        }
+        self.writer.execute("INSERT INTO ebs VALUES(?,?,?)", (80, self.eb, len(self.body)))
+        self.writer.execute(
+            "INSERT INTO ebBodies VALUES(?,?,?)",
+            (self.eb, struct.pack(">III", 0, 7, 15), self.body),
+        )
+        self.writer.execute("INSERT INTO ebClosures VALUES(?,?)", (self.eb, b"".join(self.raw)))
+        self.writer.commit()
+        with sqlite3.connect(self.root / "leios.vol.db") as volatile:
+            volatile.executescript(PARTITION_SCHEMA)
+
+    def snapshot(self):
+        with mock.patch.object(storage, "DB", self.path):
+            values, integrity = storage.read_snapshot([self.proof], True)
+        self.assertEqual(integrity, ["ok"])
+        return values[self.proof["eb_hash"]]
+
+    def test_partitioned_wal_preserves_the_original_crypto_obligation(self):
+        self.assertTrue(pathlib.Path(str(self.path) + "-wal").exists())
+        expected = hashlib.blake2b(
+            b"".join(len(raw).to_bytes(8, "big") + raw for raw in self.raw), digest_size=32
+        ).hexdigest()
+        self.assertEqual(
+            self.snapshot(), {"body": self.eb.hex(), "closure": expected, "tx_count": 2}
+        )
+
+    def test_zero_filled_or_changed_closure_is_not_certified_evidence(self):
+        self.writer.execute("UPDATE ebClosures SET txs=?", (b"\0" * 15,))
+        self.writer.commit()
+        self.assertIsNone(self.snapshot())
+
+    def test_wrong_transaction_boundaries_are_not_evidence(self):
+        self.writer.execute("UPDATE ebBodies SET txBounds=?", (struct.pack(">III", 0, 8, 15),))
+        self.writer.commit()
+        self.assertIsNone(self.snapshot())
+
+    def test_body_tampering_is_not_hidden_by_correct_closure(self):
+        self.writer.execute("UPDATE ebBodies SET body=?", (self.body[:-1] + b"\x07",))
+        self.writer.commit()
+        self.assertIsNone(self.snapshot())
+
+    def test_missing_volatile_partition_cannot_silently_drop_integrity_check(self):
+        (self.root / "leios.vol.db").unlink()
+        with (
+            mock.patch.object(storage, "DB", self.path),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            storage.read_snapshot([self.proof], True)
+
+    def test_missing_immutable_closure_is_not_evidence(self):
+        self.writer.execute("DELETE FROM ebClosures")
+        self.writer.commit()
+        self.assertIsNone(self.snapshot())
 
 
 class SQLiteEvidence(unittest.TestCase):

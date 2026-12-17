@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Scope both Python imports and clusterlib's literal cardano-cli subprocesses
+# to this invocation. Do not change the normal driver's environment.
+export PATH="/opt/dijkstra-tools/bin:$PATH"
+unset PYTHONPATH PYTHONHOME
+exec /opt/dijkstra-tools/bin/python3 "$@"

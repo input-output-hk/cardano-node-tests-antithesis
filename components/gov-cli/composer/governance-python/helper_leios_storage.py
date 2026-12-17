@@ -23,7 +23,7 @@ from cardano_clusterlib import clusterlib
 ROOT = g.GOV / "leios_storage"
 STATE = ROOT / "tracking.json"
 NODE = pathlib.Path("/leios-storage")
-DB = NODE / "leios.db"
+DB = NODE / "leios.imm.db"
 SOCKET = NODE / "node.socket"
 COVERAGE = (
     "leios_storage_baseline",
@@ -80,6 +80,9 @@ def certified_ebs(trace: dict, tip: dict) -> list[dict]:
 
 def fingerprint(db: sqlite3.Connection, proof: dict) -> dict | None:
     """Recompute the EB body and closure from a single SQLite read snapshot."""
+    columns = {row[1] for row in db.execute("PRAGMA table_info(ebs)")}
+    if "missingTxCount" not in columns:
+        return partitioned_fingerprint(db, proof)
     eb = bytes.fromhex(proof["eb_hash"])
     complete = db.execute(
         "SELECT missingTxCount FROM ebs WHERE ebSlot=? AND ebHashBytes=?",
@@ -117,6 +120,90 @@ def fingerprint(db: sqlite3.Connection, proof: dict) -> dict | None:
     return {"body": proof["eb_hash"], "closure": closure.hexdigest(), "tx_count": len(refs)}
 
 
+def body_references(body: bytes) -> list[tuple[str, int]]:
+    """Decode only the pinned definite CBOR map of 32-byte hashes to Word32 sizes."""
+    position = 0
+
+    def head(expected: int) -> int:
+        nonlocal position
+        if position >= len(body):
+            raise ValueError
+        first = body[position]
+        position += 1
+        if first >> 5 != expected:
+            raise ValueError
+        additional = first & 31
+        if additional < 24:
+            return additional
+        width = {24: 1, 25: 2, 26: 4, 27: 8}.get(additional)
+        if width is None or position + width > len(body):
+            raise ValueError
+        value = int.from_bytes(body[position : position + width], "big")
+        position += width
+        return value
+
+    count = head(5)
+    if not 0 < count <= len(body) // 34:
+        raise ValueError
+    result = []
+    for _ in range(count):
+        if head(2) != 32 or position + 32 > len(body):
+            raise ValueError
+        tx_hash = body[position : position + 32].hex()
+        position += 32
+        size = head(0)
+        if not 0 < size < 1 << 32:
+            raise ValueError
+        result.append((tx_hash, size))
+    if position != len(body):
+        raise ValueError
+    return result
+
+
+def partitioned_fingerprint(db: sqlite3.Connection, proof: dict) -> dict | None:
+    """Verify the new immutable partition without trusting completeness metadata.
+
+    Pinned consensus Read.encodeTxBounds stores n+1 big-endian Word32 offsets;
+    ebClosures.txs concatenates the raw transactions. Check every byte range,
+    transaction hash, the complete wire body and its announced EB hash.
+    """
+    row = db.execute(
+        "SELECT e.ebBytesSize,b.txBounds,b.body,c.txs FROM ebs e "
+        "JOIN ebBodies b ON b.ebHashBytes=e.ebHashBytes "
+        "JOIN ebClosures c ON c.ebHashBytes=e.ebHashBytes "
+        "WHERE e.ebSlot=? AND e.ebHashBytes=?",
+        (proof["eb_slot"], bytes.fromhex(proof["eb_hash"])),
+    ).fetchone()
+    if row is None:
+        return None
+    size, bounds, body, raw = row
+    if (
+        not all(isinstance(value, bytes) for value in (bounds, body, raw))
+        or not isinstance(size, int)
+        or size != len(body)
+        or hashlib.blake2b(body, digest_size=32).hexdigest() != proof["eb_hash"]
+    ):
+        return None
+    try:
+        refs = body_references(body)
+    except ValueError:
+        return None
+    if len(bounds) != 4 * (len(refs) + 1):
+        return None
+    offsets = [int.from_bytes(bounds[i : i + 4], "big") for i in range(0, len(bounds), 4)]
+    if offsets[0] != 0 or offsets[-1] != len(raw):
+        return None
+    closure = hashlib.blake2b(digest_size=32)
+    for index, (tx_hash, tx_size) in enumerate(refs):
+        if offsets[index + 1] - offsets[index] != tx_size:
+            return None
+        tx = raw[offsets[index] : offsets[index + 1]]
+        if hashlib.blake2b(tx, digest_size=32).hexdigest() != tx_hash:
+            return None
+        closure.update(len(tx).to_bytes(8, "big") + tx)
+    return {"body": proof["eb_hash"], "closure": closure.hexdigest(), "tx_count": len(refs)}
+
+
 def read_snapshot(proofs: list[dict], check_integrity: bool) -> tuple[dict, list[str]]:
     # mode=ro avoids creating a missing DB. immutable=1 would ignore the live
     # WAL and produce false missing rows. The mount is also read-only.
@@ -128,6 +215,18 @@ def read_snapshot(proofs: list[dict], check_integrity: bool) -> tuple[dict, list
         db.execute("BEGIN")
         integrity = [row[0] for row in db.execute("PRAGMA quick_check")] if check_integrity else []
         snapshots = {p["eb_hash"]: fingerprint(db, p) for p in proofs}
+        columns = {row[1] for row in db.execute("PRAGMA table_info(ebs)")}
+        if check_integrity and "missingTxCount" not in columns:
+            # A crash reopens both partitions. The immutable partition supplies
+            # certified evidence; also retain the volatile integrity obligation.
+            volatile = DB.with_name("leios.vol.db")
+            with contextlib.closing(
+                sqlite3.connect(volatile.as_uri() + "?mode=ro", uri=True, timeout=0.2)
+            ) as vol:
+                vol.execute("PRAGMA query_only=ON")
+                vol.set_progress_handler(lambda: int(next(budget, None) is None), 1000)
+                integrity += [row[0] for row in vol.execute("PRAGMA quick_check")]
+            integrity = ["ok"] if integrity == ["ok", "ok"] else integrity
         return snapshots, integrity
 
 

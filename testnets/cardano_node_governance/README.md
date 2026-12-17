@@ -53,9 +53,9 @@ select the pinned Leios image/protocol/CLI first, then merge this overlay; use
 fresh volumes and the [local validation skill](../../.agents/skills/validate-testnet/SKILL.md).
 
 Selecting this scenario requires a post-baseline restart and subsequent recovery
-to be observed; a run that never exercises them fails coverage. It currently
-supports the pinned prototype's `ebs` / `ebTxs` / `txs` schema only, not upstream's
-new split volatile/immutable databases. No image upgrade is included.
+to be observed; a run that never exercises them fails coverage. The updated pin
+uses split volatile/immutable SQLite databases. Both are checked for integrity;
+the immutable partition supplies the certified transaction bytes and hashes.
 
 ## Optional valid BLS pool registration
 
@@ -79,7 +79,7 @@ workload's allowlist. No CLI, clusterlib or node dependency is changed.
 This covers valid registration under faults and checks the key whenever that
 registration is observed; it does
 not claim committee activation, key rotation, or invalid proof rejection.
-Local capability testing found that the pinned prototype accepts a mismatched
+Earlier capability testing found that the original prototype accepted a mismatched
 proof, so that unsupported rejection assertion is deliberately not included.
 `scripts/enable-leios-bls.sh` flattens the optional overlay into the run's
 single Compose file after pinned Leios mode selection.

@@ -12,6 +12,7 @@
 #
 # So: no composer drivers, no clusterlib, no python. Just the generator
 # and the cardano-cli its preflight needs.
+ARG LEIOS_NODE_REV=b9c1dbea7dd2affa4fe06403720c09ffcdcc2c13
 FROM nixos/nix:2.24.9 AS leios-builder
 RUN printf 'experimental-features = nix-command flakes\nextra-trusted-public-keys = hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ=\nextra-substituters = https://cache.iog.io/\n' \
     >> /etc/nix/nix.conf
@@ -20,7 +21,7 @@ RUN printf 'experimental-features = nix-command flakes\nextra-trusted-public-key
 # with components/gov-cli/Dockerfile - all must come from one commit, so
 # the generator, the cli it queries with and the node it submits to can
 # never drift apart.
-ARG LEIOS_NODE_REV=6a540bd43a83e697fd662b973f7e99cee02a59fb
+ARG LEIOS_NODE_REV
 
 # One --requisites query over both roots, deduped: the two closures
 # overlap almost entirely, and copying them in two passes would either
@@ -47,6 +48,8 @@ RUN CLI_OUT=$(nix build --accept-flake-config --no-write-lock-file --builders ""
     ln -s "${FIREHOSE_OUT}/bin/tx-firehose" /out/tx-firehose
 
 FROM debian:bookworm-slim
+ARG LEIOS_NODE_REV
+LABEL io.cardano.leios.node-revision="${LEIOS_NODE_REV}"
 
 ENV TZ=UTC
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone

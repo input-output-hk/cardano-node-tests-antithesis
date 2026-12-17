@@ -180,6 +180,25 @@ class CertifiedPayments(unittest.TestCase):
         self.assertIsNone(t.eb_references(text[:-1]))
         self.assertIsNone(t.eb_references(text.replace(",250)", ",250),garbage")))
 
+    def test_new_mempool_reference_uses_exact_block_encoding(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "signed.json"
+            path.write_text(json.dumps({"cborHex": "83a0a0f6"}))
+            block = bytes.fromhex("84a0a0f6f5")
+            self.assertEqual(
+                t.tx_reference(path),
+                (hashlib.blake2b(block, digest_size=32).hexdigest(), len(block)),
+            )
+
+    def test_old_four_element_reference_remains_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / "signed.json"
+            raw = bytes.fromhex("84a0a0f5f6")
+            path.write_text(json.dumps({"cborHex": raw.hex()}))
+            self.assertEqual(
+                t.tx_reference(path), (hashlib.blake2b(raw, digest_size=32).hexdigest(), len(raw))
+            )
+
     def test_eb_hash_uses_complete_ordered_cbor_body(self):
         text = "EB forged at slot SlotNo 1: MkLeiosEb {leiosEbTxs = [(" + "1" * 64 + ",250)]}"
         raw = bytes.fromhex("a15820" + "1" * 64 + "18fa")
