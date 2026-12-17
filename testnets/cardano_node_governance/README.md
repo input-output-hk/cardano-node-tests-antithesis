@@ -138,6 +138,10 @@ Publish that node before pushing the coherent component changes, then wait for
 the automatic governance/firehose image re-pin. A pre-paid workflow check rejects
 any incomplete stack upgrade, comparing all four image revision labels against
 the committed source pin. No governance image digests are edited manually.
+The image workflow imports and exports a registry build cache for each component,
+including intermediate Nix stages. This preserves a validated pinned toolchain
+when its upstream binary-cache entry expires; the published image digest and
+source-revision checks still apply.
 
 ## Leios load (`tx-firehose`)
 

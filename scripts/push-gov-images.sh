@@ -7,7 +7,8 @@
 #   ./scripts/push-gov-images.sh gov-cli      # gov-cli only
 #   ./scripts/push-gov-images.sh gov-configurator
 #
-# Requires: docker login to ghcr.io (gh auth token or docker login manually)
+# Requires: docker login to ghcr.io and Buildx registry cache export support
+# (a docker-container builder, or the containerd image store).
 
 set -euo pipefail
 
@@ -27,10 +28,15 @@ fi
 push_image() {
     local name="$1"
     local tag="${REPO}/${name}:latest"
+    local cache="${REPO}/${name}:buildcache"
 
     echo "==> Building ${name}..."
-    docker build \
+    # Keep intermediate Nix stages: an upstream binary-cache entry may expire
+    # after we have validated a pinned revision. Inline caches omit those layers.
+    docker buildx build --load \
         --platform linux/amd64 \
+        --cache-from "type=registry,ref=${cache}" \
+        --cache-to "type=registry,ref=${cache},mode=max" \
         -t "${tag}" \
         "components/${name}/"
 

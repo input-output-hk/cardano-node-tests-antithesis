@@ -12,6 +12,8 @@ on:
       - "components/gov-cli/**"
       - "components/gov-configurator/**"
       - "components/tx-firehose/**"
+      - "scripts/push-gov-images.sh"
+      - ".github/workflows/rebuild-gov-images.yaml"
 
 jobs:
   rebuild-and-pin:
@@ -36,6 +38,11 @@ jobs:
           username: saratomaz
           password: ${{ secrets.GHCR_PAT }}
 
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+
       # The push trigger already guarantees at least one of these
       # components changed; this narrows down which one(s), so an
       # unrelated component's image isn't rebuilt for nothing.
@@ -44,11 +51,16 @@ jobs:
         run: |
           set -euo pipefail
           targets=()
-          for name in gov-cli gov-configurator tx-firehose; do
-            if ! git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- "components/${name}/"; then
-              targets+=("$name")
-            fi
-          done
+          if ! git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- \
+              scripts/push-gov-images.sh .github/workflows/rebuild-gov-images.yaml; then
+            targets=(gov-cli gov-configurator tx-firehose)
+          else
+            for name in gov-cli gov-configurator tx-firehose; do
+              if ! git diff --quiet "${{ github.event.before }}" "${{ github.sha }}" -- "components/${name}/"; then
+                targets+=("$name")
+              fi
+            done
+          fi
           echo "targets=${targets[*]}" >> "$GITHUB_OUTPUT"
 
       - name: Rebuild and re-pin
