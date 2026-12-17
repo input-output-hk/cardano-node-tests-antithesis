@@ -36,6 +36,10 @@ on:
         description: "Opt-in valid Plutus spends in certified EBs (pinned leios only)"
         type: boolean
         default: false
+      dijkstra_checks:
+        description: "Opt-in isolated batch atomicity and child timelocks (pinned leios only)"
+        type: boolean
+        default: false
   schedule:
     # run once a week
     - cron: '5 1 * * 1'
@@ -84,8 +88,13 @@ jobs:
         LEIOS_STORAGE: ${{ inputs.leios_storage || false }}
         LEIOS_BLS: ${{ inputs.leios_bls || false }}
         LEIOS_PLUTUS: ${{ inputs.leios_plutus || false }}
+        DIJKSTRA_CHECKS: ${{ inputs.dijkstra_checks || false }}
       run: |
         set -euo pipefail
+        if [[ "$DIJKSTRA_CHECKS" == "true" && "$MODE" != "leios" ]]; then
+          echo "Dijkstra batch checks require pinned leios mode" >&2
+          exit 1
+        fi
         if [[ "$LEIOS_BLS" == "true" && "$MODE" != "leios" ]]; then
           echo "BLS registration requires pinned leios mode" >&2
           exit 1
@@ -201,6 +210,7 @@ jobs:
         LEIOS_STORAGE: ${{ inputs.leios_storage || false }}
         LEIOS_BLS: ${{ inputs.leios_bls || false }}
         LEIOS_PLUTUS: ${{ inputs.leios_plutus || false }}
+        DIJKSTRA_CHECKS: ${{ inputs.dijkstra_checks || false }}
         LEIOS_NODE_IMAGE: >-
           ${{ steps.mode.outputs.mode == 'leios-latest'
               && 'ghcr.io/input-output-hk/ouroboros-leios/cardano-node-leios:latest'
@@ -224,6 +234,9 @@ jobs:
         fi
         if [[ "$LEIOS_PLUTUS" == "true" ]]; then
           bash scripts/enable-leios-plutus.sh "$TESTNET"
+        fi
+        if [[ "$DIJKSTRA_CHECKS" == "true" ]]; then
+          bash scripts/enable-dijkstra.sh "$TESTNET"
         fi
         if [[ "${{ steps.mode.outputs.mode }}" == "leios" ]]; then
           bash scripts/check-leios-stack.sh "$TESTNET"

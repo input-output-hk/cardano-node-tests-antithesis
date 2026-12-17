@@ -1,0 +1,4 @@
+services:
+  gov-cli:
+    environment:
+      DIJKSTRA_CHECKS: "true"

@@ -36,6 +36,7 @@ import json
 import sys
 import time
 
+import helper_dijkstra as dijkstra
 import helper_gov as g
 import helper_leios_bls as bls
 import helper_leios_plutus as plutus
@@ -334,6 +335,8 @@ def main() -> int:
             return 1
         if not plutus.prepare():
             return 1
+        if not dijkstra.prepare_external():
+            return 1
         if not storage_setup.prepare():
             return 1
         sdk.sometimes(True, "governance_setup_already_done")
@@ -404,6 +407,8 @@ def main() -> int:
     if not bls.prepare():
         return 1
     if not plutus.prepare():
+        return 1
+    if not dijkstra.prepare_external():
         return 1
     try:
         # ~50 min/epoch at k=150 (epochLength is 100*k = 15000 slots x

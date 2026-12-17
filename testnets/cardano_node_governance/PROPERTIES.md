@@ -830,3 +830,35 @@ The image retains the existing required sidecar properties and adds optional
 These are Sometimes assertions with `must_hit=false`: they report observed fork
 depths without requiring those depths to occur. Its Amaru-specific checks are
 not enabled in this testnet.
+
+## Opt-in Dijkstra batches (`dijkstra_checks`, pinned Leios only)
+
+Conway and runs without the option emit no Dijkstra properties. Each scenario
+owns its keys, funding outputs, reference scripts and locked journal. The
+negative batch and its positive control use separate inputs. No workload changes
+global protocol parameters. `first_dijkstra.py` prepares immutable private inputs
+before faults through an unscheduled helper called by the sole `first_setup.py`
+entrypoint. The parallel driver and terminal recovery keep submitting the same
+signed candidates. Each case has a separate operation allowance, charged for
+CLI deadlines, funding confirmation, faucet-lock waits and recovery sleeps.
+
+| Assertion | Type | Meaning |
+|---|---|---|
+| `dijkstra_atomicity_invalid_has_no_effects` | Always | A balanced batch with an undersized output in its later child leaves every input unchanged and creates neither parent nor child outputs at an immutable point. |
+| `dijkstra_atomicity_valid_effects_exact` | Always, after any immutable effect | The independent valid two-child control has every exact output and consumes all its inputs atomically. |
+| `dijkstra_atomicity_exercised` | Sometimes | The node reported the specific minimum-output rejection and the independent valid control reached the exact immutable ledger state. |
+| `dijkstra_timelock_invalid_has_no_effects` | Always | A child whose lower bound fails the shared native timelock has no immutable effects, even though its parent's bound satisfies it. |
+| `dijkstra_timelock_valid_effects_exact` | Always, after any immutable effect | Reversing the bounds succeeds with the child's bound; outputs and consumed inputs are exact, and the parent's reference-script UTxO is unchanged. |
+| `dijkstra_timelock_exercised` | Sometimes | The specific script rejection was observed and the independent valid control became immutable. Both bounds are in the past; the script is supplied only by the parent's reference input. |
+| `dijkstra_<atomicity/timelock>_unavailable` | Observational Sometimes | A CLI, submission or ledger query was unavailable. Transport errors are not evidence of rejection or atomicity. |
+| `dijkstra_setup_failed` | Unreachable | Private inputs or signed batches could not be prepared within the bounded pre-fault setup budget. |
+
+`dijkstra_setup entered`, `dijkstra_driver entered`, and `dijkstra_recovery entered`
+are reachability markers. The two scheduled drivers have standard `*_aborted`
+and `*_exits_zero` scaffolding. Immutable tip hashes must match before and after each UTxO
+query. Unknown or moving snapshots postpone observation; missing coverage remains
+a failure rather than being silently skipped.
+
+These are ledger batch checks under Antithesis faults, not a claim that the
+transactions passed through a certified EB. Existing Leios certified-payment,
+propagation, BLS, Plutus and storage properties retain that separate coverage.

@@ -11,6 +11,8 @@ Antithesis fault-injection testnets for cardano-node. `README.md` and
   dedicated scenario rather than being mixed into independent workloads.
 - Filename prefixes are load-bearing. `first_`, `parallel_driver_`, `anytime_`, `eventually_`,
   `finally_` are scheduled; `helper_` is ignored. A wrong prefix drops the entire workload.
+- Keep exactly one `first_` command per template: composer selects one, not all of them.
+  Invoke optional preparation through unscheduled helpers from `first_setup.py`.
 - End every driver with `sdk.run_driver(...)`. Never hand-roll try/except/exit.
 - Failure is signalled by assertions, not exit codes. Only `first_setup.py` returns 1.
 - No `time.time()` — it isn't virtualised. Use loop counters and slot numbers.

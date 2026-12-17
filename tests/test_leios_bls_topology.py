@@ -25,6 +25,7 @@ class BlsTopology(unittest.TestCase):
             "docker-compose.leios-bls.yaml",
             "docker-compose.leios-plutus.yaml",
             "docker-compose.leios-storage.yaml",
+            "docker-compose.dijkstra.yaml",
             ".env",
         ]:
             shutil.copy(TESTNET / name, self.directory / name)
@@ -105,6 +106,32 @@ class BlsTopology(unittest.TestCase):
             after["services"]["gov-cli"]["environment"].pop("LEIOS_BLS_CHECKS"), "true"
         )
         self.assertEqual(before, after)
+
+    def test_dijkstra_changes_only_its_checker_flag(self):
+        self.leios()
+        before = self.config()
+        result = subprocess.run(
+            ["bash", str(ROOT / "scripts/enable-dijkstra.sh"), str(self.directory)],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.config()
+        self.assertEqual(after["services"]["gov-cli"]["environment"].pop("DIJKSTRA_CHECKS"), "true")
+        self.assertEqual(before, after)
+
+    def test_dijkstra_conway_and_latest_rejected_without_mutation(self):
+        for latest in (False, True):
+            if latest:
+                self.leios(latest=True)
+            before = self.compose.read_bytes()
+            result = subprocess.run(
+                ["bash", str(ROOT / "scripts/enable-dijkstra.sh"), str(self.directory)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.compose.read_bytes(), before)
 
     def test_storage_and_bls_options_compose_in_either_order(self):
         for order in [("storage", "bls"), ("bls", "storage")]:

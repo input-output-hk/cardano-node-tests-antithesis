@@ -112,6 +112,33 @@ test new Plutus builtins, reference scripts, invalid-script rejection, or budget
 limits. `scripts/enable-leios-plutus.sh` materializes only the optional checker
 flag into the run's single Compose file.
 
+## Optional Dijkstra batches
+
+`dijkstra_checks` defaults **off** and accepts only pinned `leios`. It tests
+two isolated cases under faults: a later invalid child cannot partially apply
+a batch, and a shared native timelock uses the spending child's validity bounds.
+Each has separate negative and positive inputs. Success requires exact immutable
+outputs, consumed control inputs and preserved reference scripts, together with
+the specific negative rejection; a query failure never counts as rejection.
+Private inputs and signed candidates are prepared before faults. Submission and
+observation continue in final recovery. Conway emits no Dijkstra properties.
+
+The newer node, CLI and firehose share source revision
+`b9c1dbea7dd2affa4fe06403720c09ffcdcc2c13`. Dijkstra generation uses a separate
+cardonnay environment, and these drivers use a separate clusterlib environment.
+Conway retains its stable binaries, system clusterlib and generation path.
+Leios's announcement/voting/diffusion periods follow the fast slot length:
+200/800/1400 ms at 0.2-second slots, preserving the upstream 1/4/7-slot periods
+and 14-slot minimum certification gap. Security parameter, epoch length, quorum
+and run duration are unchanged; these timing adjustments never apply to Conway.
+
+For a source upgrade, `bash scripts/build-leios-node-image.sh` builds locally;
+`--push` explicitly publishes the validated node and updates its workflow digest.
+Publish that node before pushing the coherent component changes, then wait for
+the automatic governance/firehose image re-pin. A pre-paid workflow check rejects
+any incomplete stack upgrade, comparing all four image revision labels against
+the committed source pin. No governance image digests are edited manually.
+
 ## Leios load (`tx-firehose`)
 
 Leios's endorser blocks only certify transactions that are already in
