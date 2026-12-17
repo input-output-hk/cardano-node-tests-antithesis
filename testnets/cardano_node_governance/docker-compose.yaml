@@ -54,7 +54,7 @@ x-cardano-node: &cardano-node
 services:
   # One-shot: cardonnay genesis + governance assets -> volumes.
   gov-configurator:
-    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-configurator@sha256:e97d312c4444be31c97ba4801ee563a27a20df1bcd0de8d9a45a20f92bc8d633
+    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-configurator@sha256:3ca699b583689b50515304a3ce47de6a2f3a700ad027cd375d86d0c5bf88fcef
     container_name: gov-configurator
     environment:
       NUM_POOLS: "3"
@@ -153,7 +153,7 @@ services:
   # Sleeping cardano-cli container holding the governance composer
   # drivers.
   gov-cli:
-    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-cli@sha256:668b69d3a2809cd61bb2bab624c75d33b20122b18841315fb5491ef0acf442bd
+    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-cli@sha256:adde17d36f4dd18b847e6bf8a59e6f36d3271591eea50600c3b2ccc75bbec949
     container_name: gov-cli
     hostname: gov-cli.example
     labels:
@@ -203,7 +203,7 @@ services:
   # protocolVersion.major >= 12 and idles in Conway, so there is no
   # second switch that could disagree with PROTOCOL_VERSION above.
   tx-firehose:
-    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/tx-firehose@sha256:26deb2561ae0a5a660cc8509a17d7bb81eeaed7111bcb8d12e13e4ed19c5c457
+    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/tx-firehose@sha256:52b12b7d5147382ce709768053f77605d8faadef4cc70c44589167bc102d7b34
     container_name: tx-firehose
     hostname: tx-firehose.example
     # Load must be a stable backdrop, not a fault target: if this could
