@@ -225,6 +225,9 @@ jobs:
         if [[ "$LEIOS_PLUTUS" == "true" ]]; then
           bash scripts/enable-leios-plutus.sh "$TESTNET"
         fi
+        if [[ "${{ steps.mode.outputs.mode }}" == "leios" ]]; then
+          bash scripts/check-leios-stack.sh "$TESTNET"
+        fi
 
         git config user.name "github-actions[bot]"
         git config user.email "github-actions[bot]@users.noreply.github.com"
