@@ -118,6 +118,8 @@ class TreasurySetup(unittest.TestCase):
         self.cluster.g_transaction.build_tx.reset_mock()
         build_sign_submit(self.cluster, "ordinary", src_addr=source)
         assert "treasury_donation" not in self.cluster.g_transaction.build_tx.call_args.kwargs
+        build_sign_submit(self.cluster, "pool-registration", src_addr=source, deposit=500_000_000)
+        assert self.cluster.g_transaction.build_tx.call_args.kwargs["deposit"] == 500_000_000
 
     def test_journalled_absent_proposal_rebroadcasts_the_same_signed_transaction(self) -> None:
         self.action_id = ("guided", 0)

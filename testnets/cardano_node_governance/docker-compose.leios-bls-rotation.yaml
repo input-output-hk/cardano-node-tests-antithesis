@@ -1,0 +1,20 @@
+services:
+  gov-configurator:
+    environment:
+      LEIOS_BLS_ROTATION_CHECKS: "true"
+
+  gov-cli:
+    environment:
+      LEIOS_BLS_ROTATION_CHECKS: "true"
+    volumes:
+      - p1-configs:/p1-configs
+      - p1-bls-rotation-state:/p1-bls-rotation
+
+  p1:
+    entrypoint: ["/bin/sh", "/opt/restart-on-bls-key-change.sh"]
+    volumes:
+      - ./restart-on-bls-key-change.sh:/opt/restart-on-bls-key-change.sh:ro
+      - p1-bls-rotation-state:/p1-bls-rotation
+
+volumes:
+  p1-bls-rotation-state:

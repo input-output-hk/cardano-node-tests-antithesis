@@ -50,8 +50,8 @@ re-runs without it.
 | `payment_pool_funded` | Sometimes | the shared payment-address pool got funded |
 | `payment_pool_funding_failed` | Unreachable | funding the payment pool failed |
 | `governance_setup_complete` | Sometimes | setup finished end to end |
-| `leios_pool_keys_seeded` | Sometimes, Leios only | every producer's genesis voting key matches its staged BLS verification key in the active ledger before governance setup |
-| `leios_pool_keys_active` | Sometimes, Leios only | every producer's active ledger voting key matches its staged BLS verification key after the setup epoch wait |
+| `leios_pool_keys_seeded` | Sometimes, Leios only | every genesis-registered producer's voting key matches its staged BLS verification key before governance setup; p1 is excluded only in the opt-in rotation run |
+| `leios_pool_keys_active` | Sometimes, Leios only | every producer's active ledger voting key matches its staged BLS verification key after setup; in the rotation run this includes p1's on-chain registration |
 | `leios_pool_keys_setup_failed` | Unreachable, Leios only | genesis voting-key verification failed; setup returns 1 without enabling faults |
 
 Leios bootstrap seeds the producer BLS keys and their proofs of possession in
@@ -736,6 +736,44 @@ driver never ran. Missing evidence still fails the mandatory Sometimes;
 transient failures are not assertions about transaction latency during faults.
 An empty pool query is pending coverage, not a historical disappearance check.
 This scenario does not test invalid proofs, rotation or committee participation.
+Active-producer key rotation has a separate opt-in workflow checkbox, documented
+below.
+
+## Opt-in active-producer BLS rotation (`leios_bls_rotation`, pinned Leios only)
+
+Disabled by default, this scenario removes p1's pool from genesis, registers it
+on-chain during `first_setup.py`, and waits for its original key to become
+committee-eligible before faults are released. This is necessary because the
+ledger does not allow re-registration of pools whose parameters come from
+genesis. It then updates the live p1 pool in place, preserving its parameters.
+The exact signed registration update is retried under faults. Once the new key
+reaches the Leios committee snapshot, the signer file is replaced. The opt-in
+`p1` supervisor restarts the node process when that file changes and records the
+loaded key; the existing Leios trace observer must then see `p1` forge a
+transaction-carrying endorser block. This checks committee key eligibility and
+producer recovery, not key expiry. The registration update is held while the
+active `minPoolCost` is above the pool's existing cost, so the rotation never
+changes pool economics to make the transaction admissible. Setup waits two
+epochs for p1's initial on-chain pool registration and committee seat.
+
+| Assertion | Type | Meaning |
+|---|---|---|
+| `leios_bls_rotation_registered_key_matches` | Always | The active producer key remains the original key or becomes the exact generated replacement key. |
+| `leios_bls_rotation_initial_committee_key_ready` | Sometimes, mandatory | Before faults are released, p1's on-chain registered pool and committee seat both carry the original staged key. |
+| `leios_bls_rotation_committee_key_matches` | Always, after activation | The committee seat for `p1` carries the exact replacement key. |
+| `leios_bls_rotation_voting_with_new_key` | Sometimes | The committee has the replacement key and the producer supervisor reports that `p1` loaded its matching signing key. |
+| `leios_bls_rotation_p1_forged_after_key_reload` | Sometimes | A transaction-carrying endorser block was traced to `p1` after it loaded the new signer. |
+| `leios_bls_rotation_complete` | Sometimes, mandatory | Full key-rotation coverage: committee activation, producer signer reload, and a subsequent `p1` endorser block. |
+| `leios_bls_rotation_unavailable` | Observational Sometimes | A transient query, signing, or submission failure interrupted this invocation; it is not evidence of successful rotation. |
+| `leios_bls_rotation_setup_failed` | Unreachable | Setup could not prepare the isolated funding and signed pool update before faults were released. |
+| `leios_bls_rotation_submit entered`, `leios_bls_rotation_recovery entered` | Reachable | Enabled driver entry. |
+| `leios_bls_rotation_submit_aborted`, `leios_bls_rotation_recovery_aborted` | Unreachable | Unexpected failure escaped the driver's transient-error path. |
+| `leios_bls_rotation_submit_exits_zero`, `leios_bls_rotation_recovery_exits_zero` | Always | Enabled driver wrapper exits normally. |
+
+`p1`'s config volume is writable by `gov-cli` only in this opt-in overlay so
+the key replacement can be atomic. Other producers and their config volumes
+are unchanged. The separate `p1-bls-rotation-state` volume is used only for
+the supervisor's loaded-key marker.
 
 ## Optional certified Plutus spends (pinned Leios only)
 

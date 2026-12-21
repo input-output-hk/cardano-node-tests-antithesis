@@ -1,0 +1,54 @@
+services:
+  gov-configurator:
+    image: gov-configurator:local
+    environment:
+      PROTOCOL_VERSION: "12"
+      SECURITY_PARAM: ${LOCAL_SECURITY_PARAM:-5}
+      LEIOS_BLS_ROTATION_CHECKS: "true"
+    container_name: !reset null
+
+  gov-cli:
+    image: gov-cli:local
+    environment:
+      GOV_COMMAND_ERA: dijkstra
+      LEIOS_BLS_ROTATION_CHECKS: "true"
+    container_name: !reset null
+
+  p1:
+    image: ${NODE_IMAGE:?set NODE_IMAGE to the pinned Leios node image}
+    container_name: !reset null
+
+  p2:
+    image: ${NODE_IMAGE:?set NODE_IMAGE to the pinned Leios node image}
+    container_name: !reset null
+
+  p3:
+    image: ${NODE_IMAGE:?set NODE_IMAGE to the pinned Leios node image}
+    container_name: !reset null
+
+  relay1:
+    image: ${NODE_IMAGE:?set NODE_IMAGE to the pinned Leios node image}
+    container_name: !reset null
+
+  tracer:
+    volumes:
+      - ./tracer-config-leios.yaml:/tracer-config.yaml:ro
+    container_name: !reset null
+
+  tracer-sidecar:
+    environment:
+      SECURITY_PARAM: ${LOCAL_SECURITY_PARAM:-5}
+    container_name: !reset null
+
+  tx-firehose:
+    container_name: !reset null
+
+  sidecar:
+    container_name: !reset null
+
+  log-tailer:
+    container_name: !reset null
+
+networks:
+  default:
+    name: ${LOCAL_NETWORK_NAME:-cardano-node-tests-antithesis-local}

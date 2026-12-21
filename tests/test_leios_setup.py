@@ -63,6 +63,86 @@ class LeiosBootstrap(unittest.TestCase):
         self.assertEqual(sdk.mock_calls, [])
         self.assertEqual(cluster.mock_calls, [])
 
+    def test_rotation_registers_p1_in_the_first_setup_transaction(self):
+        root = pathlib.Path(setup.g.GOV)
+        with (
+            mock.patch.object(setup.bls_rotation, "enabled", return_value=True),
+            mock.patch.object(setup.g, "GOV", root),
+        ):
+            certificates, signing_keys = setup._rotation_pool_registration()
+        pool = root / "pools/node-pool1"
+        self.assertEqual(certificates, [pool / "register.cert"])
+        self.assertEqual(signing_keys, [pool / "owner-stake.skey", pool / "cold.skey"])
+
+    def test_rotation_registers_and_delegates_the_pool_owner_stake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            pool = root / "pools/node-pool1"
+            pool.mkdir(parents=True)
+            with (
+                mock.patch.object(setup.g, "GOV", root),
+                mock.patch.object(setup.bls_rotation, "ROOT", root / "rotation"),
+                mock.patch.object(setup.bls_rotation, "enabled", return_value=True),
+                mock.patch.object(
+                    setup.bls_rotation, "_pool_params", return_value={"pledge": 1_000}
+                ),
+                mock.patch.object(setup.g, "build_sign_submit") as submit,
+            ):
+                cluster = mock.Mock()
+                cluster.cli.return_value.stdout = b"11" * 28
+                cluster.g_stake_pool.get_stake_pool_id.return_value = "pool1owner"
+                cluster.g_query.get_address_deposit.return_value = 400
+                cluster.g_query.get_stake_addr_info.return_value = mock.Mock(
+                    registration_deposit=-1,
+                    delegation="",
+                    delegation_hex="",
+                )
+                cluster.g_query.get_utxo.return_value = []
+                cluster.g_address.gen_payment_addr_and_keys.return_value = mock.Mock(
+                    address="addr_test_owner",
+                    vkey_file=root / "rotation/owner-stake/owner-payment.vkey",
+                    skey_file=root / "rotation/owner-stake/owner-payment.skey",
+                )
+                cluster.g_stake_address.gen_stake_addr_registration_cert.return_value = (
+                    root / "rotation/owner-stake/owner.reg.cert"
+                )
+                cluster.g_stake_address.gen_stake_addr_delegation_cert.return_value = (
+                    root / "rotation/owner-stake/owner.deleg.cert"
+                )
+
+                self.assertTrue(setup._rotation_owner_stake_setup(cluster))
+
+            self.assertEqual(submit.call_count, 2)
+            funding = submit.call_args_list[0].kwargs
+            self.assertEqual(funding["txouts"][0].amount, 10_001_400)
+            delegation = submit.call_args_list[1].kwargs
+            self.assertEqual(len(delegation["certificate_files"]), 2)
+            self.assertEqual(delegation["signing_key_files"], [pool / "owner-stake.skey"])
+            self.assertEqual(delegation["src_addr"].address, "addr_test_owner")
+
+            owner_dir = root / "rotation/owner-stake"
+            (owner_dir / "owner-payment.vkey").touch()
+            (owner_dir / "owner-payment.skey").touch()
+            (owner_dir / "owner-stake-credential_stake.addr").write_text("stake_test_owner")
+            cluster.g_query.get_stake_addr_info.return_value = mock.Mock(
+                registration_deposit=400,
+                delegation="pool1owner",
+                delegation_hex="11" * 28,
+            )
+            cluster.g_query.get_utxo.return_value = [mock.Mock(coin="lovelace", amount=1_000)]
+            submit.reset_mock()
+            self.assertTrue(setup._rotation_owner_stake_setup(cluster))
+            submit.assert_not_called()
+
+    def test_rotation_does_not_require_p1_to_be_in_genesis(self):
+        cluster = self.fixture()
+        with (
+            mock.patch.object(setup.bls_rotation, "enabled", return_value=True),
+            mock.patch.object(setup, "sdk"),
+        ):
+            self.assertTrue(setup._leios_pool_keys(cluster))
+        cluster.g_query.get_pool_state.assert_not_called()
+
     def test_genesis_key_is_verified_without_pool_update(self):
         cluster = self.fixture()
         cluster.g_query.get_pool_state.return_value = mock.Mock(

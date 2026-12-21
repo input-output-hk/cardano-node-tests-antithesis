@@ -84,6 +84,52 @@ proof, so that unsupported rejection assertion is deliberately not included.
 `scripts/enable-leios-bls.sh` flattens the optional overlay into the run's
 single Compose file after pinned Leios mode selection.
 
+## Optional active-producer BLS key rotation
+
+The workflow's `leios_bls_rotation` checkbox defaults **off** and accepts only
+pinned `leios`. It rotates the BLS voting key for producer `p1`, not the separate
+zero-stake registration pool. Because a pool whose parameters come from genesis
+cannot be re-registered, this opt-in removes p1's pool from genesis and registers
+it on-chain in `first_setup.py`. Setup waits two epochs for p1's original key to
+become committee-eligible before faults are released. It also registers p1's
+owner stake credential on-chain, funds its pledge, and delegates that stake to
+p1 so the producer can enter the committee. It then prepares a
+re-registration transaction that preserves p1's pool parameters. The driver
+submits the same signed update during faults and waits for the new key to reach
+the Leios committee snapshot.
+
+The initial registration keeps p1's pledge, cost, margin, owners, reward account,
+and voting key, but omits its optional metadata anchor. The generated anchor uses
+a localhost URL that is not served in the testnet, so including it makes the
+ledger reject the registration transaction.
+
+When the committee carries the new key, the driver replaces only `p1`'s mounted
+BLS signer file. A small opt-in supervisor restarts that node process to load
+the replacement. Coverage requires the committee to recognize the new key, the
+supervisor to report it loaded, and `p1` to forge a transaction-carrying
+endorser block afterward. The existing endorser trace observer supplies the
+producer-specific block evidence. This scenario checks key rotation and
+continued producer operation; it does not test BLS key expiry.
+
+The separate `p1-bls-rotation-state` volume holds the supervisor's loaded-key
+marker. Rotation credentials and the signed update transaction have their own
+journal. `scripts/enable-leios-bls-rotation.sh` materializes the overlay only
+after verifying pinned Leios and the Dijkstra CLI.
+
+For a local end-to-end check without a paid Antithesis run, use:
+
+```bash
+scripts/test-leios-bls-rotation-local.sh
+```
+
+The runner builds the local governance images, uses the pinned Leios node image,
+and creates an isolated Compose project with `SECURITY_PARAM=5` so epoch-based
+rotation takes minutes rather than the paid-run default. It generates fresh
+genesis, runs setup and drives transactions until rotation coverage succeeds.
+Docker with permission to pull the pinned image is required. The stack and its
+volumes are removed on exit; set `KEEP_LOCAL_TEST_DATA=true` to retain them for
+debugging, or `LOCAL_ROTATION_TIMEOUT=3600` to extend the default 30-minute cap.
+
 ## Optional certified Plutus spends
 
 The workflow's `leios_plutus` checkbox defaults **off** and accepts only pinned

@@ -3,6 +3,7 @@
 import copy
 import itertools
 import json
+import os
 import pathlib
 import re
 import shutil
@@ -23,20 +24,28 @@ class BlsTopology(unittest.TestCase):
         for name in [
             "docker-compose.yaml",
             "docker-compose.leios-bls.yaml",
+            "docker-compose.leios-bls-rotation.yaml",
             "docker-compose.leios-plutus.yaml",
             "docker-compose.leios-storage.yaml",
+            "docker-compose.leios-bls-rotation-local.yaml",
             "docker-compose.dijkstra.yaml",
+            "restart-on-bls-key-change.sh",
             ".env",
         ]:
             shutil.copy(TESTNET / name, self.directory / name)
         self.compose = self.directory / "docker-compose.yaml"
         self.original = self.compose.read_text()
 
-    def config(self):
+    def config(self, extra_files=(), environment=None):
+        command = ["docker", "compose", "-f", str(self.compose)]
+        for extra_file in extra_files:
+            command.extend(["-f", str(self.directory / extra_file)])
+        command.extend(["config", "--format", "json"])
         return json.loads(
             subprocess.check_output(
-                ["docker", "compose", "-f", str(self.compose), "config", "--format", "json"],
+                command,
                 text=True,
+                env=environment,
             )
         )
 
@@ -106,6 +115,91 @@ class BlsTopology(unittest.TestCase):
             after["services"]["gov-cli"]["environment"].pop("LEIOS_BLS_CHECKS"), "true"
         )
         self.assertEqual(before, after)
+
+    def test_bls_rotation_updates_only_its_opt_in_services(self):
+        self.leios()
+        before = self.config()["services"]
+        result = self.enable("bls-rotation")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        services = self.config()["services"]
+        self.assertEqual(
+            services["gov-cli"]["environment"].pop("LEIOS_BLS_ROTATION_CHECKS"), "true"
+        )
+        self.assertEqual(
+            services["gov-configurator"]["environment"].pop("LEIOS_BLS_ROTATION_CHECKS"), "true"
+        )
+        self.assertEqual(services["p1"]["command"], before["p1"]["command"])
+        self.assertEqual(
+            services["p1"]["entrypoint"], ["/bin/sh", "/opt/restart-on-bls-key-change.sh"]
+        )
+        p1_mounts = {(volume["source"], volume["target"]) for volume in services["p1"]["volumes"]}
+        cli_mounts = {
+            (volume["source"], volume["target"]) for volume in services["gov-cli"]["volumes"]
+        }
+        self.assertIn(("p1-bls-rotation-state", "/p1-bls-rotation"), p1_mounts)
+        self.assertIn(("p1-configs", "/p1-configs"), cli_mounts)
+        self.assertEqual(services["p2"], before["p2"])
+        self.assertEqual(services["p3"], before["p3"])
+
+    def test_bls_rotation_conway_and_latest_rejected_without_mutation(self):
+        for latest in (False, True):
+            if latest:
+                self.leios(latest=True)
+            before = self.compose.read_bytes()
+            result = self.enable("bls-rotation")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.compose.read_bytes(), before)
+
+    def test_bls_rotation_composes_with_registration_in_either_order(self):
+        for order in [("bls", "bls-rotation"), ("bls-rotation", "bls")]:
+            self.leios()
+            for name in order:
+                result = self.enable(name)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            services = self.config()["services"]
+            self.assertEqual(services["gov-cli"]["environment"]["LEIOS_BLS_CHECKS"], "true")
+            self.assertEqual(
+                services["gov-cli"]["environment"]["LEIOS_BLS_ROTATION_CHECKS"], "true"
+            )
+
+    def test_local_bls_rotation_overlay_uses_isolated_fast_epoch_stack(self):
+        self.leios()
+        result = self.enable("bls-rotation")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        workflow = (ROOT / ".github/workflows/cardano-node-governance.yaml").read_text()
+        node_image = re.search(
+            r"ghcr\.io/saratomaz/[^'\s]+/cardano-node-leios@sha256:[0-9a-f]+", workflow
+        )[0]
+        environment = os.environ | {
+            "NODE_IMAGE": node_image,
+            "NODE_EXTRA_ARGS": "--shelley-bls-key /configs/keys/bls.skey",
+            "LOCAL_NETWORK_NAME": "local-bls-rotation-test",
+            "LOCAL_SECURITY_PARAM": "5",
+        }
+        config = self.config(
+            extra_files=[
+                "docker-compose.leios-bls-rotation.yaml",
+                "docker-compose.leios-bls-rotation-local.yaml",
+            ],
+            environment=environment,
+        )
+        services = config["services"]
+        self.assertEqual(services["gov-configurator"]["image"], "gov-configurator:local")
+        self.assertEqual(services["gov-configurator"]["environment"]["SECURITY_PARAM"], "5")
+        self.assertEqual(services["tracer-sidecar"]["environment"]["SECURITY_PARAM"], "5")
+        self.assertEqual(services["p1"]["image"], node_image)
+        self.assertEqual(
+            services["p1"]["entrypoint"], ["/bin/sh", "/opt/restart-on-bls-key-change.sh"]
+        )
+        self.assertEqual(services["gov-cli"]["environment"]["GOV_COMMAND_ERA"], "dijkstra")
+        self.assertEqual(config["networks"]["default"]["name"], "local-bls-rotation-test")
+        self.assertFalse(
+            {
+                name: service["container_name"]
+                for name, service in services.items()
+                if service.get("container_name")
+            }
+        )
 
     def test_dijkstra_changes_only_its_checker_flag(self):
         self.leios()

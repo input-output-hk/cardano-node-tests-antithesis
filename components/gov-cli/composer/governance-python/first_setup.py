@@ -33,12 +33,14 @@ from __future__ import annotations
 
 import contextlib
 import json
+import pathlib
 import sys
 import time
 
 import helper_dijkstra as dijkstra
 import helper_gov as g
 import helper_leios_bls as bls
+import helper_leios_bls_rotation as bls_rotation
 import helper_leios_plutus as plutus
 import helper_leios_storage_setup as storage_setup
 import helper_sdk as sdk
@@ -56,17 +58,174 @@ def _leios_public_key(params: dict) -> str | None:
     return bls.public_key(params)
 
 
-def _leios_pool_keys(cluster: clusterlib.ClusterLib, *, confirm: bool = False) -> bool:
-    """Verify genesis voting keys before and after governance registration.
+def _rotation_pool_registration() -> tuple[list[pathlib.Path], list[pathlib.Path]]:
+    if not bls_rotation.enabled():
+        return [], []
+    pool = g.GOV / "pools" / "node-pool1"
+    return [pool / "register.cert"], [pool / "owner-stake.skey", pool / "cold.skey"]
 
-    Never fall back to an on-chain pool update: its snapshot warmup would
-    outlive short recovery histories while appearing successfully registered.
+
+def _rotation_pool_id(cluster: clusterlib.ClusterLib, pool: pathlib.Path) -> str:
+    return (
+        cluster.cli(
+            [
+                "stake-pool",
+                "id",
+                "--cold-verification-key-file",
+                str(pool / "cold.vkey"),
+                "--output-format",
+                "hex",
+            ]
+        )
+        .stdout.decode("utf-8")
+        .strip()
+    )
+
+
+def _rotation_pool_is_registered(cluster: clusterlib.ClusterLib, pool: pathlib.Path) -> bool:
+    pool_id = _rotation_pool_id(cluster, pool)
+    active_key = bls_rotation._active_pool_key(cluster.g_query.get_ledger_state(), pool_id)
+    return active_key == bls_rotation._key_hex(pool / "bls.vkey")
+
+
+def _rotation_owner_stake_setup(cluster: clusterlib.ClusterLib) -> bool:
+    if not bls_rotation.enabled():
+        return True
+
+    pool = g.GOV / "pools" / "node-pool1"
+    directory = bls_rotation.ROOT / "owner-stake"
+    directory.mkdir(parents=True, exist_ok=True)
+    address_path = directory / "owner-payment.addr"
+    vkey_path = directory / "owner-payment.vkey"
+    skey_path = directory / "owner-payment.skey"
+    key_files = (address_path, vkey_path, skey_path)
+    present = [path.exists() for path in key_files]
+    if all(present):
+        owner_address = clusterlib.AddressRecord(
+            address=address_path.read_text().strip(),
+            vkey_file=vkey_path,
+            skey_file=skey_path,
+        )
+    elif any(present):
+        msg = "incomplete persisted p1 owner funding credentials"
+        raise RuntimeError(msg)
+    else:
+        owner_address = cluster.g_address.gen_payment_addr_and_keys(
+            name="owner-payment",
+            stake_vkey_file=pool / "owner-stake.vkey",
+            destination_dir=directory,
+        )
+        address_path.write_text(owner_address.address + "\n")
+
+    stake_name = "owner-stake-credential"
+    stake_address_path = directory / f"{stake_name}_stake.addr"
+    if stake_address_path.exists():
+        stake_address = stake_address_path.read_text().strip()
+    else:
+        stake_address = cluster.g_stake_address.gen_stake_addr(
+            addr_name=stake_name,
+            stake_vkey_file=pool / "owner-stake.vkey",
+            destination_dir=directory,
+        )
+    stake_info = cluster.g_query.get_stake_addr_info(stake_address)
+    address_deposit = cluster.g_query.get_address_deposit()
+    pool_id = _rotation_pool_id(cluster, pool)
+    pool_id_bech32 = cluster.g_stake_pool.get_stake_pool_id(cold_vkey_file=pool / "cold.vkey")
+    parameters = bls_rotation._pool_params(pool_id)
+
+    needs_registration = stake_info.registration_deposit < 0
+    needs_delegation = (
+        stake_info.delegation != pool_id_bech32 and stake_info.delegation_hex != pool_id
+    )
+    certificate_files: list[pathlib.Path] = []
+    if needs_registration:
+        certificate = directory / f"{stake_name}_stake_reg.cert"
+        if not certificate.exists():
+            certificate = cluster.g_stake_address.gen_stake_addr_registration_cert(
+                addr_name=stake_name,
+                deposit_amt=address_deposit,
+                stake_vkey_file=pool / "owner-stake.vkey",
+                destination_dir=directory,
+            )
+        certificate_files.append(certificate)
+    if needs_delegation:
+        certificate = directory / f"{stake_name}_stake_deleg.cert"
+        if not certificate.exists():
+            certificate = cluster.g_stake_address.gen_stake_addr_delegation_cert(
+                addr_name=stake_name,
+                stake_vkey_file=pool / "owner-stake.vkey",
+                stake_pool_id=pool_id_bech32,
+                destination_dir=directory,
+            )
+        certificate_files.append(certificate)
+
+    target_balance = int(parameters["pledge"])
+    if needs_registration:
+        target_balance += address_deposit
+    if certificate_files:
+        target_balance += 10_000_000
+    utxos = [
+        utxo
+        for utxo in cluster.g_query.get_utxo(address=owner_address.address)
+        if utxo.coin == "lovelace"
+    ]
+    balance = sum(utxo.amount for utxo in utxos)
+    if balance < target_balance:
+        funding_file = directory / "funding.signed"
+        if funding_file.exists() and not utxos:
+            cluster.g_transaction.submit_tx_bare(tx_file=funding_file)
+            for _ in range(60):
+                time.sleep(2)
+                utxos = [
+                    utxo
+                    for utxo in cluster.g_query.get_utxo(address=owner_address.address)
+                    if utxo.coin == "lovelace"
+                ]
+                balance = sum(utxo.amount for utxo in utxos)
+                if balance >= target_balance:
+                    break
+            else:
+                msg = "timed out waiting for p1 owner pledge funding"
+                raise TimeoutError(msg)
+        else:
+            g.build_sign_submit(
+                cluster,
+                "setup_fund_p1_owner_stake",
+                txouts=[
+                    clusterlib.TxOut(
+                        address=owner_address.address,
+                        amount=target_balance - balance,
+                    )
+                ],
+                submission_file=funding_file,
+            )
+
+    owner_stake_key = pool / "owner-stake.skey"
+    if certificate_files:
+        g.build_sign_submit(
+            cluster,
+            "setup_register_p1_owner_stake",
+            certificate_files=certificate_files,
+            signing_key_files=[owner_stake_key],
+            src_addr=owner_address,
+            submission_file=directory / "owner-stake.signed",
+        )
+    return True
+
+
+def _leios_pool_keys(cluster: clusterlib.ClusterLib, *, confirm: bool = False) -> bool:
+    """Verify the producer voting keys before and after governance registration.
+
+    The rotation scenario deliberately registers p1 on-chain before faults;
+    every other Leios run continues to verify the genesis registrations.
     """
     genesis = json.loads((g.GOV_STATE_DIR / "shelley/genesis.json").read_text())
     if int(genesis["protocolParams"]["protocolVersion"]["major"]) < 12:
         return True
     try:
         for index in range(1, g.NUM_POOLS + 1):
+            if index == 1 and bls_rotation.enabled():
+                continue
             pool = g.GOV / "pools" / f"node-pool{index}"
             vkey = bytes.fromhex(json.loads((pool / "bls.vkey").read_text())["cborHex"])
             if len(vkey) != 98 or vkey[:2] != bytes.fromhex("5860"):
@@ -333,6 +492,8 @@ def main() -> int:
     if g.SETUP_MARKER.exists():
         if not bls.prepare():
             return 1
+        if not bls_rotation.prepare():
+            return 1
         if not plutus.prepare():
             return 1
         if not dijkstra.prepare_external():
@@ -350,6 +511,32 @@ def main() -> int:
 
     if not _leios_pool_keys(cluster):
         return 1
+
+    rotation_certs, rotation_signing = _rotation_pool_registration()
+    if rotation_certs and not _rotation_pool_is_registered(cluster, g.GOV / "pools" / "node-pool1"):
+        try:
+            g.build_sign_submit(
+                cluster,
+                "setup_register_p1_pool",
+                certificate_files=rotation_certs,
+                signing_key_files=rotation_signing,
+                deposit=cluster.g_query.get_pool_deposit(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            print(f"p1 pool registration tx failed: {exc}", file=sys.stderr)
+            sdk.unreachable("setup_registration_failed")
+            return 1
+    try:
+        if not _rotation_owner_stake_setup(cluster):
+            return 1
+    except Exception as exc:  # noqa: BLE001
+        print(f"p1 owner stake setup failed: {exc}", file=sys.stderr)
+        sdk.unreachable("setup_registration_failed")
+        return 1
+    rotation_start_epoch = None
+    if bls_rotation.enabled():
+        with contextlib.suppress(Exception):
+            rotation_start_epoch = g.current_epoch(cluster)
 
     cert_files: list = []
     signing: list = []
@@ -406,21 +593,37 @@ def main() -> int:
         start_epoch = g.current_epoch(cluster)
     if not bls.prepare():
         return 1
+    if not bls_rotation.prepare():
+        return 1
     if not plutus.prepare():
         return 1
     if not dijkstra.prepare_external():
         return 1
     try:
         # ~50 min/epoch at k=150 (epochLength is 100*k = 15000 slots x
-        # 0.2s), so allow > 1 epoch. Not derived from k - revisit if k moves.
+        # 0.2s). The rotation scenario registers p1 on-chain and needs its
+        # initial committee seat before releasing faults.
+        target_epochs = []
         if start_epoch is not None:
-            g.wait_for_epoch(cluster, start_epoch + 1, 5400)
+            target_epochs.append(start_epoch + 1)
+        if rotation_start_epoch is not None:
+            target_epochs.append(rotation_start_epoch + 2)
+        if target_epochs:
+            waited = g.wait_for_epoch(cluster, max(target_epochs), 10800)
+            if bls_rotation.enabled() and not waited:
+                sdk.unreachable("leios_pool_keys_setup_failed")
+                return 1
     except Exception:  # noqa: BLE001
-        pass
+        if bls_rotation.enabled():
+            sdk.unreachable("leios_pool_keys_setup_failed")
+            return 1
 
     _confirm_special_dreps(cluster, special_drep_addrs)
 
     if not _leios_pool_keys(cluster, confirm=True):
+        return 1
+    if bls_rotation.enabled() and not bls_rotation.initial_pool_ready(cluster):
+        sdk.unreachable("leios_pool_keys_setup_failed")
         return 1
 
     cc_active = 0

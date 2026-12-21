@@ -180,7 +180,12 @@ class LeiosGenesis(unittest.TestCase):
         pool = data["staking"]["pools"].pop(self.pool_id)
         pool["metadata"] = {"url": "https://example.com/pool.json", "hash": "00" * 32}
         pool["blsKey"] = {"blsPubKey": self.key.hex(), "blsPossessionProof": self.proof.hex()}
-        data["extraConfig"] = {"stakePools": {"data": {self.pool_id: pool}}}
+        data["extraConfig"] = {
+            "stakePools": {"data": {self.pool_id: pool}},
+            "stakeCredentials": {
+                "data": {"credential": self.pool_id, "other-credential": "22" * 28}
+            },
+        }
         self.path.write_text(json.dumps(data))
         (self.pool / "register.cert").write_text(
             json.dumps({"cborHex": cbor2.dumps(self.cert).hex()})
@@ -197,6 +202,65 @@ class LeiosGenesis(unittest.TestCase):
         self.modern()
         before = self.path.read_bytes()
         self.verify()
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_extract_and_omit_rotation_pool_only_when_requested(self):
+        original = self.modern()
+        output = self.root / "gov-data/pools/node-pool1/pool-params.json"
+        with mock.patch.object(
+            genesis.subprocess, "check_output", return_value=self.pool_id + "\n"
+        ):
+            genesis.extract_pool_params(self.path, self.pool, output)
+            genesis.omit_pool_from_genesis(self.path, self.pool)
+        staged = json.loads(output.read_text())
+        self.assertEqual(
+            staged,
+            {
+                "pool_id": self.pool_id,
+                "params": original["extraConfig"]["stakePools"]["data"][self.pool_id],
+            },
+        )
+        result = json.loads(self.path.read_text())
+        self.assertNotIn(self.pool_id, result["extraConfig"]["stakePools"]["data"])
+        self.assertEqual(
+            result["extraConfig"]["stakeCredentials"]["data"],
+            {"other-credential": "22" * 28},
+        )
+        self.assertEqual(result["staking"]["pools"], original["staking"]["pools"])
+        self.assertNotIn(self.pool_id, result["staking"]["stake"].values())
+
+    def test_rotation_registration_certificate_skips_unavailable_metadata_anchor(self):
+        params = {
+            "params": {
+                "pledge": 1000,
+                "cost": 500,
+                "margin": {"numerator": 1, "denominator": 4},
+                "metadata": {"url": "http://localhost:23099/pool1.json", "hash": "00" * 32},
+            }
+        }
+        params_path = self.root / "pool-params.json"
+        output_path = self.root / "register.cert"
+        params_path.write_text(json.dumps(params))
+        with mock.patch.object(genesis.subprocess, "run") as run:
+            genesis.create_rotation_registration_cert(params_path, self.pool, output_path, magic=42)
+        command = run.call_args.args[0]
+        self.assertIn("--pool-pledge", command)
+        self.assertIn("--pool-cost", command)
+        self.assertIn("1/4", command)
+        self.assertNotIn("--pool-metadata-url", command)
+        self.assertNotIn("localhost:23099", command)
+        run.assert_called_once_with(command, check=True)
+
+    def test_omit_pool_rejects_missing_entry_without_mutating_genesis(self):
+        data = self.modern()
+        del data["extraConfig"]["stakePools"]["data"][self.pool_id]
+        self.path.write_text(json.dumps(data))
+        before = self.path.read_bytes()
+        with (
+            mock.patch.object(genesis.subprocess, "check_output", return_value=self.pool_id + "\n"),
+            self.assertRaisesRegex(ValueError, "missing from Leios genesis"),
+        ):
+            genesis.omit_pool_from_genesis(self.path, self.pool)
         self.assertEqual(self.path.read_bytes(), before)
 
     def test_modern_genesis_wrong_proof_is_rejected(self):

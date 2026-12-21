@@ -200,6 +200,16 @@ STATE="${GEN_ROOT}/state-cluster0"
 if [ "$PROTOCOL_VERSION" -ge 12 ]; then
     python3 /seed_leios_genesis.py --verify "${STATE}/shelley/genesis.json" \
         "${STATE}/nodes" "$NUM_POOLS"
+    if [ "${LEIOS_BLS_ROTATION_CHECKS:-false}" = "true" ]; then
+        ROTATION_POOL="${STATE}/nodes/node-pool1"
+        ROTATION_DATA="/gov-data/pools/node-pool1"
+        python3 /seed_leios_genesis.py --extract-pool-params \
+            "${STATE}/shelley/genesis.json" "$ROTATION_POOL" \
+            "${ROTATION_DATA}/pool-params.json"
+        python3 /seed_leios_genesis.py --omit-pool \
+            "${STATE}/shelley/genesis.json" "$ROTATION_POOL"
+        echo "BLS rotation enabled: p1 pool will register on-chain before faults"
+    fi
 fi
 
 # ---------------------------------------------------------------------
@@ -252,6 +262,17 @@ for ((i = 1; i <= NUM_POOLS; i++)); do
     fi
 done
 
+if [ "${LEIOS_BLS_ROTATION_CHECKS:-false}" = "true" ]; then
+    ROTATION_POOL="${STATE}/nodes/node-pool1"
+    ROTATION_DATA="/gov-data/pools/node-pool1"
+    for key in bls.skey owner-stake.skey owner-stake.vkey reward.vkey vrf.vkey; do
+        cp "${ROTATION_POOL}/${key}" "${ROTATION_DATA}/"
+    done
+    python3 /seed_leios_genesis.py --rotation-registration-cert \
+        "${ROTATION_DATA}/pool-params.json" "${ROTATION_DATA}" \
+        "${ROTATION_DATA}/register.cert" "$NETWORK_MAGIC"
+fi
+
 # clusterlib (python drivers) reads network params from shelley genesis.
 mkdir -p /gov-state/shelley
 cp "${STATE}/shelley/"genesis*.json /gov-state/shelley/
@@ -298,9 +319,9 @@ for ((i = 1; i <= NUM_POOLS; i++)); do
     [ -f "${STATE}/shelley/genesis.dijkstra.json" ] &&
         cp "${STATE}/shelley/genesis.dijkstra.json" "${POOL}/configs/dijkstra-genesis.json"
 
-    # Node config: repoint genesis files to the in-container names, drop
-    # genesis hashes (recomputed at boot), enable the trace forwarder so
-    # --tracer-socket-path-connect works against the cardano-tracer.
+    # Node config: repoint genesis files to the in-container names, enable
+    # the trace forwarder so --tracer-socket-path-connect works against the
+    # cardano-tracer. The Leios node requires hashes; stable Conway recomputes them.
     # cardonnay's config leaves TraceOptions empty, so the new
     # UseTraceDispatcher tracer emits everything at Info severity — a
     # firehose (~43M events) that Antithesis cannot materialize (trips
@@ -381,6 +402,52 @@ for ((i = 1; i <= NUM_POOLS; i++)); do
           "Startup.DiffusionInit": {"severity": "Info"}
         }
     ' "${STATE}/config-pool${i}.json" > "${POOL}/configs/config.json"
+
+    # The pinned Leios node requires explicit hashes. Recompute after genesis
+    # edits using cardano-cli's era-aware hash commands.
+    if [ "$PROTOCOL_VERSION" -ge 12 ]; then
+        python3 - "${POOL}/configs" <<'PY'
+import json
+import pathlib
+import subprocess
+import sys
+
+configs = pathlib.Path(sys.argv[1])
+config_path = configs / "config.json"
+config = json.loads(config_path.read_text())
+for hash_key, file_key in (
+    ("ByronGenesisHash", "ByronGenesisFile"),
+    ("ShelleyGenesisHash", "ShelleyGenesisFile"),
+    ("AlonzoGenesisHash", "AlonzoGenesisFile"),
+    ("ConwayGenesisHash", "ConwayGenesisFile"),
+    ("DijkstraGenesisHash", "DijkstraGenesisFile"),
+):
+    filename = config.get(file_key)
+    if filename is not None:
+        genesis = configs / filename
+        if hash_key == "ByronGenesisHash":
+            command = [
+                "cardano-cli",
+                "byron",
+                "genesis",
+                "print-genesis-hash",
+                "--genesis-json",
+                str(genesis),
+            ]
+        else:
+            command = [
+                "cardano-cli",
+                "hash",
+                "genesis-file",
+                "--genesis",
+                str(genesis),
+            ]
+        config[hash_key] = subprocess.run(
+            command, check=True, capture_output=True, text=True
+        ).stdout.strip()
+config_path.write_text(json.dumps(config, indent=2) + "\n")
+PY
+    fi
 
     make_topology "$i" > "${POOL}/configs/topology.json"
 

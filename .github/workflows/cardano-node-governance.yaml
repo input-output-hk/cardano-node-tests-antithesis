@@ -32,6 +32,10 @@ on:
         description: "Opt-in valid BLS pool registration (pinned leios only)"
         type: boolean
         default: false
+      leios_bls_rotation:
+        description: "Opt-in on-chain p1 registration and BLS key rotation (pinned leios only)"
+        type: boolean
+        default: false
       leios_plutus:
         description: "Opt-in valid Plutus spends in certified EBs (pinned leios only)"
         type: boolean
@@ -87,6 +91,7 @@ jobs:
         MODE: ${{ inputs.mode || 'conway' }}
         LEIOS_STORAGE: ${{ inputs.leios_storage || false }}
         LEIOS_BLS: ${{ inputs.leios_bls || false }}
+        LEIOS_BLS_ROTATION: ${{ inputs.leios_bls_rotation || false }}
         LEIOS_PLUTUS: ${{ inputs.leios_plutus || false }}
         DIJKSTRA_CHECKS: ${{ inputs.dijkstra_checks || false }}
       run: |
@@ -97,6 +102,10 @@ jobs:
         fi
         if [[ "$LEIOS_BLS" == "true" && "$MODE" != "leios" ]]; then
           echo "BLS registration requires pinned leios mode" >&2
+          exit 1
+        fi
+        if [[ "$LEIOS_BLS_ROTATION" == "true" && "$MODE" != "leios" ]]; then
+          echo "BLS rotation requires pinned leios mode" >&2
           exit 1
         fi
         if [[ "$LEIOS_STORAGE" == "true" && "$MODE" != "leios" ]]; then
@@ -209,6 +218,7 @@ jobs:
       env:
         LEIOS_STORAGE: ${{ inputs.leios_storage || false }}
         LEIOS_BLS: ${{ inputs.leios_bls || false }}
+        LEIOS_BLS_ROTATION: ${{ inputs.leios_bls_rotation || false }}
         LEIOS_PLUTUS: ${{ inputs.leios_plutus || false }}
         DIJKSTRA_CHECKS: ${{ inputs.dijkstra_checks || false }}
         LEIOS_NODE_IMAGE: >-
@@ -231,6 +241,9 @@ jobs:
         fi
         if [[ "$LEIOS_BLS" == "true" ]]; then
           bash scripts/enable-leios-bls.sh "$TESTNET"
+        fi
+        if [[ "$LEIOS_BLS_ROTATION" == "true" ]]; then
+          bash scripts/enable-leios-bls-rotation.sh "$TESTNET"
         fi
         if [[ "$LEIOS_PLUTUS" == "true" ]]; then
           bash scripts/enable-leios-plutus.sh "$TESTNET"
