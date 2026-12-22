@@ -609,7 +609,8 @@ def main() -> int:
         if rotation_start_epoch is not None:
             target_epochs.append(rotation_start_epoch + 2)
         if target_epochs:
-            waited = g.wait_for_epoch(cluster, max(target_epochs), 10800)
+            wait_timeout = 10800 if bls_rotation.enabled() else 5400
+            waited = g.wait_for_epoch(cluster, max(target_epochs), wait_timeout)
             if bls_rotation.enabled() and not waited:
                 sdk.unreachable("leios_pool_keys_setup_failed")
                 return 1

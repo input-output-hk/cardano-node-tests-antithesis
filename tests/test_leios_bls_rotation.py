@@ -176,21 +176,67 @@ class BlsRotation(unittest.TestCase):
             save.assert_called_once_with(state)
         cluster.g_transaction.submit_tx_bare.assert_not_called()
 
-    def test_submitted_rotation_transaction_is_not_rebroadcast(self):
-        state = {"rotation": {"submitted": True}}
+    def test_rotation_retries_after_dropped_submission_and_rollback(self):
+        old_key, new_key = "ab" * 96, "cd" * 96
+        pool_id = "11" * 28
+        signed = "/journal/rotation.signed"
+        state = {
+            "rotation": {
+                "pool_id": pool_id,
+                "old_public_key": old_key,
+                "new_public_key": new_key,
+                "pool_cost": 600,
+                "signed": signed,
+                # Journals from before the fix may contain a submission receipt.
+                "submitted": True,
+            }
+        }
         cluster = mock.Mock()
+        cluster.g_query.get_protocol_params.return_value = {"minPoolCost": 600}
+        ledger_states = []
+        for key in (old_key, old_key, new_key, old_key):
+            ledger_states.append(
+                {
+                    "stateBefore": {
+                        "esLState": {
+                            "delegationState": {
+                                "pstate": {
+                                    "stakePools": {
+                                        pool_id: {"blsKey": {"bksKey": {"blsPubKey": key}}}
+                                    }
+                                }
+                            }
+                        },
+                        "esSnapshots": {
+                            "pstakeSet": {
+                                "snapShot": {"stakePoolsSnapShot": {}},
+                                "leiosCommittee": [],
+                            }
+                        },
+                    }
+                }
+            )
+        cluster.g_query.get_ledger_state.side_effect = ledger_states
         with (
-            mock.patch.object(rotation, "enabled", return_value=True),
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(rotation, "ROOT", pathlib.Path(directory)),
             mock.patch.object(
                 rotation.g, "SETUP_MARKER", mock.Mock(exists=mock.Mock(return_value=True))
             ),
-            mock.patch.object(rotation, "locked") as locked,
             mock.patch.object(rotation.g, "make_cluster", return_value=cluster),
-            mock.patch.object(rotation, "observe", return_value=False),
         ):
-            locked.return_value.__enter__.return_value = state
-            self.assertFalse(rotation.tick(submit=True))
-        cluster.g_transaction.submit_tx_bare.assert_not_called()
+            rotation.save(state)
+            # Each tick reloads the actual journal, as a fresh driver process does.
+            # Retry a lost receipt, retry a dropped tx, pause while present on-chain,
+            # then resume after rollback to the original key.
+            for expected_submissions, on_chain in ((1, False), (2, False), (2, True), (3, False)):
+                assert not rotation.tick(submit=True)
+                assert cluster.g_transaction.submit_tx_bare.call_count == expected_submissions
+                saved = json.loads((rotation.ROOT / "tracking.json").read_text())
+                assert saved["rotation"]["submitted"] is on_chain
+        assert (
+            cluster.g_transaction.submit_tx_bare.call_args_list == [mock.call(tx_file=signed)] * 3
+        )
 
     def test_initial_onchain_pool_must_be_in_set_snapshot_before_faults(self):
         key = "ab" * 96

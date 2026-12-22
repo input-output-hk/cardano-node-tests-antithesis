@@ -463,8 +463,9 @@ def initial_pool_ready(cluster: clusterlib.ClusterLib) -> bool:
 def observe(cluster: clusterlib.ClusterLib, rotation: dict) -> bool:
     ledger_state = cluster.g_query.get_ledger_state()
     active_key = _active_pool_key(ledger_state, rotation["pool_id"])
-    if active_key == rotation["new_public_key"]:
-        rotation["submitted"] = True
+    # A submission receipt is not chain evidence. Recompute on every observation
+    # so a dropped transaction or rollback makes the saved update retryable.
+    rotation["submitted"] = active_key == rotation["new_public_key"]
     if active_key not in (rotation["old_public_key"], rotation["new_public_key"]):
         sdk.always(
             False,
@@ -558,7 +559,6 @@ def tick(*, submit: bool) -> bool:
                 minimum_cost = int(cluster.g_query.get_protocol_params()["minPoolCost"])
                 if minimum_cost <= state["rotation"]["pool_cost"]:
                     cluster.g_transaction.submit_tx_bare(tx_file=state["rotation"]["signed"])
-                    state["rotation"]["submitted"] = True
             return complete
     except Exception as exc:  # noqa: BLE001
         unavailable(exc, "submit" if submit else "observe")
