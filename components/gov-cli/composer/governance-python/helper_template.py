@@ -20,6 +20,9 @@ def configure(template: pathlib.Path) -> None:
         for prefix in ("parallel_driver", "anytime", "eventually"):
             command = template / f"{prefix}_{workload}.py"
             if command.exists():
+                # Composer inventories executables. An executable helper can
+                # invalidate the entire workload, so clear the bit first.
+                command.chmod(0o644)
                 command.rename(template / f"helper_disabled_{command.name}")
 
 

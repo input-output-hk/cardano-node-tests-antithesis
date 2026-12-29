@@ -49,8 +49,7 @@ class Template(unittest.TestCase):
             root = pathlib.Path(tmp)
             for name in commands:
                 (root / name).touch()
+                (root / name).chmod(0o755)
             for _ in range(2):
                 helper_template.configure(root)
-                assert {
-                    p.name for p in root.iterdir() if not p.name.startswith("helper_")
-                } == expected
+                assert {p.name for p in root.iterdir() if p.stat().st_mode & 0o111} == expected
