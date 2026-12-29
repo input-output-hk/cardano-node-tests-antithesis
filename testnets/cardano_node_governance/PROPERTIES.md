@@ -439,6 +439,11 @@ happened, with no Always invariant.
 
 ## `anytime_chain_progress.py` — the perturbation witness, runs continuously
 
+Leios checks for progress after five seconds and can finish as soon as the
+relay tip advances. A flat or lower tip still requires a final sample after
+the full configured window (20 seconds by default). Conway keeps its two
+samples over the full window. An unavailable tip never counts as a stall.
+
 | Assertion | Type | Meaning |
 |---|---|---|
 | `chain_progress entered` | Reachable | probe ran |

@@ -36,12 +36,20 @@ def main() -> int:
 
     cluster = g.make_cluster()
 
-    # Relay unreachable on either sample -> not a stall verdict; the relay
+    # Relay unreachable on any sample -> not a stall verdict; the relay
     # is fault-excluded so this is rare (cold start), absorb it.
     try:
         s1 = cluster.g_query.get_slot_no()
-        time.sleep(WINDOW)
+        # A terminal command can interrupt an anytime probe. On Leios an
+        # advancing tip already proves progress, but never infer a stall early.
+        first_wait = min(5, WINDOW) if g.GOV_COMMAND_ERA == "dijkstra" else WINDOW
+        time.sleep(first_wait)
         s2 = cluster.g_query.get_slot_no()
+        elapsed = first_wait
+        if s1 and s2 and s2 <= s1 and first_wait < WINDOW:
+            time.sleep(WINDOW - first_wait)
+            s2 = cluster.g_query.get_slot_no()
+            elapsed = WINDOW
     except Exception:  # noqa: BLE001
         sdk.unreachable("chain_progress_relay_unreachable")
         return 0
@@ -56,7 +64,7 @@ def main() -> int:
         sdk.sometimes(True, "chain_stalled_under_fault", {"window_s": WINDOW, "slot": s2})
     else:
         g.set_chain_verdict("producing", s2)
-        sdk.sometimes(True, "chain_producing", {"blocks": ds, "window_s": WINDOW})
+        sdk.sometimes(True, "chain_producing", {"blocks": ds, "window_s": elapsed})
 
     # relay1 is excluded from faults, so it must keep answering tip queries.
     sdk.always(True, "relay_reachable_under_fault")
