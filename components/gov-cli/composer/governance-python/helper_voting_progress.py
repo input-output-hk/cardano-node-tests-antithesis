@@ -27,7 +27,7 @@ def enabled() -> bool:
     return g.GOV_COMMAND_ERA == "dijkstra"
 
 
-def make_cluster() -> clusterlib.ClusterLib:
+def make_cluster(*, early_confirmation: bool = False) -> clusterlib.ClusterLib:
     cluster = g.make_cluster()
     if not enabled():
         return cluster
@@ -70,8 +70,12 @@ def make_cluster() -> clusterlib.ClusterLib:
                 str(tx_file),
             ]
         )
-        for _ in range(SUBMISSION_CHECKS):
-            time.sleep(POLL_SECONDS)
+        delays = [POLL_SECONDS] * SUBMISSION_CHECKS
+        if early_confirmation:
+            # Split the first five seconds, retaining the slow-chain allowance.
+            delays[:1] = [1, POLL_SECONDS - 1]
+        for delay in delays:
+            time.sleep(delay)
             if not cluster.g_query.get_utxo(utxo=txins[0]):
                 return txid
         msg = f"voting submission {txid} was not observed within this step"

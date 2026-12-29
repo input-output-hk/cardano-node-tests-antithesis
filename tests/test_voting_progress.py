@@ -51,6 +51,20 @@ class BoundedVoting(unittest.TestCase):
         self.assertEqual(c.g_query.get_utxo.call_count, 2)
         c.wait_for_new_block.assert_not_called()
 
+    def test_early_confirmation_still_requires_input_consumption(self) -> None:
+        c = p.make_cluster(early_confirmation=True)
+        c.g_query.get_utxo.return_value = []
+        assert c.g_transaction.submit_tx("same.signed", ["input"]) == "signed-id"
+        p.time.sleep.assert_called_once_with(1)
+
+    def test_early_confirmation_retains_the_slow_chain_budget(self) -> None:
+        c = p.make_cluster(early_confirmation=True)
+        c.g_query.get_utxo.return_value = ["unspent"]
+        with self.assertRaises(TimeoutError):
+            c.g_transaction.submit_tx("same.signed", ["input"])
+        assert sum(call.args[0] for call in p.time.sleep.call_args_list) == 60
+        self.original_cli.assert_called_once()
+
     def test_each_cli_call_has_a_process_group_deadline(self):
         c = p.make_cluster()
         c.cli(["query", "gov-state"], timeout=600)

@@ -109,25 +109,13 @@ def cast(cluster: clusterlib.ClusterLib, addr: clusterlib.AddressRecord) -> int:
     if not props and progress.enabled():
         try:
             creator.create(cluster, addr)
-            # Re-enter only once, after a fresh successful ledger query. A
-            # delayed inclusion must not recursively create more proposals.
-            state = cluster.g_query.get_gov_state()
-            epoch = cluster.g_query.get_epoch()
-            if not isinstance(state.get("proposals"), list) or type(epoch) is not int:
-                msg = "ParameterChange supply query returned an unknown schema"
-                raise TypeError(msg)
-            props = [
-                p
-                for p in state["proposals"]
-                if p["proposalProcedure"]["govAction"]["tag"] == "ParameterChange"
-                and p["expiresAfter"] >= epoch
-            ]
-            sdk.sometimes(bool(props), "pparam_update_actions_live", {"live": len(props)})
         except Exception as exc:  # noqa: BLE001
             sdk.sometimes(
                 True, "pparam_update_vote_supply_unavailable", {"error": str(exc)}, must_hit=False
             )
-            return 0
+        # One transaction per step. The next parallel or recovery invocation
+        # reads the chain again before voting, even after an uncertain submit.
+        return 0
     if not props:
         return 0
     props.sort(
@@ -223,7 +211,7 @@ def main() -> int:
         if addr is None:
             return 0
         try:
-            cluster = progress.make_cluster()
+            cluster = progress.make_cluster(early_confirmation=True)
             if not g.wait_for_node(cluster, tries=30):
                 sdk.unreachable("vote_pparam_update_node_not_ready")
                 return 0

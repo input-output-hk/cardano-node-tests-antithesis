@@ -198,6 +198,11 @@ class ParameterVoting(unittest.TestCase):
             mock.patch.object(voter.creator, "create", return_value="target") as create,
         ):
             assert voter.main() == 0
+            self.submit.assert_not_called()
+            assert (
+                mock.call("pparam_update_vote_submitted") not in self.sdk.reachable.call_args_list
+            )
+            assert voter.main() == 0
         create.assert_called_once()
         self.assert_majority()
 

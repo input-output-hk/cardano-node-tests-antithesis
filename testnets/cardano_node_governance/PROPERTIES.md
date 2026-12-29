@@ -360,9 +360,11 @@ can be submitted. A query failure remains unknown and is retried later.
 
 On Leios, a successfully queried empty votable set is supplied by the same
 invocation using the existing ParameterChange creator's allowlist and lineage
-query. The voter then re-queries and fills missing votes. Conway retains its
-existing separate creator path. Submission and CLI waits use the same bounds
-as Leios InfoAction voting.
+query. The voter returns after creating the proposal. The next parallel or
+recovery invocation queries the ledger again before voting. This limits each
+invocation to one transaction. Leios checks for inclusion after one second
+and then resumes the normal five-second schedule with the same overall sleep
+budget. Conway retains its existing separate creator and submission paths.
 
 | Assertion | Type | Meaning |
 |---|---|---|
@@ -373,7 +375,7 @@ as Leios InfoAction voting.
 | `pparam_update_vote_submitted` | Reachable | a vote was actually submitted |
 | `pparam_update_vote_recorded_<kind>` | Sometimes | the specific submitted DRep/CC credential has the requested decision recorded |
 | `pparam_update_vote_query_unavailable` | Sometimes | a governance/epoch query failed; no recorded vote or empty ledger state is invented |
-| `pparam_update_vote_supply_unavailable` | Sometimes, optional | Leios proposal preparation, submission, or its subsequent query was interrupted; retry later without inventing evidence |
+| `pparam_update_vote_supply_unavailable` | Sometimes, optional | Leios proposal preparation or submission was interrupted; retry later without inventing evidence |
 | `pparam_update_vote_decision_<yes\|no\|abstain>` | Sometimes | that decision was cast at least once |
 | `pparam_update_vote_decision_<decision>_by_<kind>` | Sometimes | that decision/voter-kind combination occurred |
 | `pparam_update_voted_by_drep_and_cc` | Sometimes | a single action got votes from both roles |
