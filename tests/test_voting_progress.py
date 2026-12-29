@@ -142,7 +142,7 @@ class Recovery(unittest.TestCase):
             side_effect=[
                 OSError("fault"),
                 [],
-                [{**self.prop, "stakePoolVotes": {"spo": "VoteAbstain"}}],
+                [{**self.prop, "stakePoolVotes": {"spo": "Abstain"}}],
             ],
         ):
             self.assertEqual(p.recover("info"), 0)

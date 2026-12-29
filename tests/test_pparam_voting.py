@@ -54,7 +54,7 @@ class ParameterVoting(unittest.TestCase):
                     decision = {
                         clusterlib.Votes.YES: "VoteYes",
                         clusterlib.Votes.NO: "VoteNo",
-                        clusterlib.Votes.ABSTAIN: "VoteAbstain",
+                        clusterlib.Votes.ABSTAIN: "Abstain",
                     }[kw["vote"]]
                     self.files[kw["vote_name"]] = (_kind, _key, decision)
                     return types.SimpleNamespace(vote_file=kw["vote_name"])
@@ -112,6 +112,31 @@ class ParameterVoting(unittest.TestCase):
         self.assert_majority()
         assert len(self.prop["dRepVotes"]) == 5
         assert len(self.prop["committeeVotes"]) == 5
+
+    def test_ledger_abstentions_confirm_each_submitted_vote(self) -> None:
+        with mock.patch.object(g, "rng_mod", side_effect=lambda n: n - 1):
+            assert voter.main() == 0
+        for kind, field in (("drep", "dRepVotes"), ("cc", "committeeVotes")):
+            assert list(self.prop[field].values()) == ["Abstain"] * 5
+            recorded = [
+                call.args[0]
+                for call in self.sdk.sometimes.call_args_list
+                if call.args[1] == f"pparam_update_vote_recorded_{kind}"
+            ]
+            assert recorded == [True] * 5
+
+    def test_abstention_does_not_confirm_a_yes_vote(self) -> None:
+        after = copy.deepcopy(self.prop)
+        after["dRepVotes"]["keyHash-drep0"] = "Abstain"
+        self.cluster.g_query.get_gov_state.side_effect = [
+            {"proposals": [self.prop]},
+            {"proposals": [after]},
+        ]
+        assert voter.main() == 0
+        assert (
+            mock.call(True, "pparam_update_vote_recorded_drep")
+            not in self.sdk.sometimes.call_args_list
+        )
 
     def test_missing_credentials_are_filled_before_replacements(self) -> None:
         self.prop["dRepVotes"]["keyHash-drep0"] = "VoteNo"

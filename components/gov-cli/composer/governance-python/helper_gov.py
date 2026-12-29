@@ -407,6 +407,10 @@ def lookup_proposal(gov_state: dict, action_txid: str) -> dict | None:
     return None
 
 
+# Gov-state uses ledger constructor names. Only yes and no have a Vote prefix.
+LEDGER_VOTES = {"yes": "VoteYes", "no": "VoteNo", "abstain": "Abstain"}
+
+
 def vote_counts(prop: dict) -> tuple[int, int, int]:
     """(drep, spo, cc) vote counts recorded on a gov-state proposal dict."""
     return (

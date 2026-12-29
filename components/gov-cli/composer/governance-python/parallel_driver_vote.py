@@ -175,7 +175,7 @@ def cast(cluster: clusterlib.ClusterLib, addr: clusterlib.AddressRecord) -> int:
         )
         if prop is not None:
             sdk.sometimes(
-                recorded_vote(prop, kind, key) == f"Vote{decision.capitalize()}",
+                recorded_vote(prop, kind, key) == g.LEDGER_VOTES[decision],
                 f"vote_recorded_{kind}",
             )
     if prop is not None:

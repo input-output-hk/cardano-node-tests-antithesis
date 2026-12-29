@@ -75,10 +75,10 @@ class PrivateVotes(unittest.TestCase):
 
     def test_only_own_immutable_proposal_with_selected_role_votes_succeeds(self):
         self.prop["dRepVotes"] = {"keyHash-drep-key": "VoteNo"}
-        self.prop["stakePoolVotes"] = {"spo-key": "VoteAbstain"}
+        self.prop["stakePoolVotes"] = {"spo-key": "Abstain"}
         self.assertTrue(r.step(self.cluster, self.state))
         self.submit.assert_not_called()
-        self.assertEqual(self.state["last"]["recorded"], {"drep": "VoteNo", "spo": "VoteAbstain"})
+        assert self.state["last"]["recorded"] == {"drep": "VoteNo", "spo": "Abstain"}
         self.query.assert_called_once_with(self.cluster, ["gov-state"])
 
     def test_foreign_voted_proposal_cannot_satisfy_recovery(self):

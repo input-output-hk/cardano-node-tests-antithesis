@@ -215,8 +215,7 @@ def step(cluster: clusterlib.ClusterLib, state: dict) -> bool:
     immutable_missing = [
         (v, key)
         for v, key in selected
-        if prop is None
-        or voting.recorded_vote(prop, v[0], key) not in ("VoteYes", "VoteNo", "VoteAbstain")
+        if prop is None or voting.recorded_vote(prop, v[0], key) not in g.LEDGER_VOTES.values()
     ]
     state["last"]["recorded"] = {
         v[0]: voting.recorded_vote(prop, v[0], key) if prop else None for v, key in selected
@@ -262,7 +261,7 @@ def step(cluster: clusterlib.ClusterLib, state: dict) -> bool:
     missing = [
         (v, key)
         for v, key in selected
-        if voting.recorded_vote(candidate, v[0], key) not in ("VoteYes", "VoteNo", "VoteAbstain")
+        if voting.recorded_vote(candidate, v[0], key) not in g.LEDGER_VOTES.values()
     ]
     if not missing:
         sdk.sometimes(True, "vote_recovery_phase_wait_immutable", state["last"], must_hit=False)

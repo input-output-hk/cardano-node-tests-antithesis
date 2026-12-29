@@ -70,7 +70,7 @@ class InfoVoting(unittest.TestCase):
 
     def test_existing_credentials_are_not_overwritten_while_votes_are_missing(self) -> None:
         self.prop["dRepVotes"] = {"keyHash-drep": "VoteNo"}
-        self.prop["stakePoolVotes"] = {"spo": "VoteAbstain"}
+        self.prop["stakePoolVotes"] = {"spo": "Abstain"}
         self.cast([self.prop])
         self.voters[0][1].assert_not_called()
         self.voters[1][1].assert_not_called()
@@ -88,7 +88,7 @@ class InfoVoting(unittest.TestCase):
         self.prop.update(
             dRepVotes={"drep": "VoteYes"},
             stakePoolVotes={"spo": "VoteNo"},
-            committeeVotes={"keyHash-cc": "VoteAbstain"},
+            committeeVotes={"keyHash-cc": "Abstain"},
         )
         next_prop = copy.deepcopy(self.prop)
         next_prop["actionId"]["txId"] = "next"
