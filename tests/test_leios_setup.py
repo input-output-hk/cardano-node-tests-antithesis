@@ -20,6 +20,44 @@ sys.path.insert(
 setup = importlib.import_module("first_setup")
 
 
+class EpochWait(unittest.TestCase):
+    def test_leios_backs_off_until_boundary_and_retries_failed_reads(self) -> None:
+        cluster = mock.Mock(slot_length=0.2)
+        cluster.g_query.get_tip.side_effect = [
+            {"epoch": 0, "slotsToEpochEnd": 12000},
+            OSError("relay offline"),
+            {"epoch": 0, "slotsToEpochEnd": 40},
+            {"epoch": 1},
+        ]
+        with (
+            mock.patch.object(setup.g, "GOV_COMMAND_ERA", "dijkstra"),
+            mock.patch.object(setup.g.time, "sleep") as sleep,
+        ):
+            assert setup.g.wait_for_epoch(cluster, 1)
+            assert sleep.call_args_list == [mock.call(60), mock.call(5), mock.call(8)]
+
+    def test_stalled_leios_tip_keeps_existing_timeout(self) -> None:
+        cluster = mock.Mock(slot_length=0.2)
+        cluster.g_query.get_tip.return_value = {"epoch": 0, "slotsToEpochEnd": 12000}
+        with (
+            mock.patch.object(setup.g, "GOV_COMMAND_ERA", "dijkstra"),
+            mock.patch.object(setup.g.time, "sleep") as sleep,
+        ):
+            assert not setup.g.wait_for_epoch(cluster, 1, 70)
+            assert sleep.call_args_list == [mock.call(60), mock.call(10)]
+
+    def test_conway_retains_five_second_epoch_queries(self) -> None:
+        cluster = mock.Mock()
+        cluster.g_query.get_epoch.side_effect = [0, 1]
+        with (
+            mock.patch.object(setup.g, "GOV_COMMAND_ERA", "conway"),
+            mock.patch.object(setup.g.time, "sleep") as sleep,
+        ):
+            assert setup.g.wait_for_epoch(cluster, 1)
+            sleep.assert_called_once_with(5)
+        cluster.g_query.get_tip.assert_not_called()
+
+
 class LeiosBootstrap(unittest.TestCase):
     def test_newer_key_state_schema(self):
         self.assertEqual(

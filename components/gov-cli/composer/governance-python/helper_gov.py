@@ -133,13 +133,22 @@ def current_epoch(cluster: clusterlib.ClusterLib) -> int:
 def wait_for_epoch(cluster: clusterlib.ClusterLib, target: int, max_seconds: int = 600) -> bool:
     waited = 0
     while waited < max_seconds:
+        delay = 5
         try:
-            if cluster.g_query.get_epoch() >= target:
+            if GOV_COMMAND_ERA == "dijkstra":
+                tip = cluster.g_query.get_tip()
+                if tip["epoch"] >= target:
+                    return True
+                # First setup runs alone. Avoid repeatedly starting a CLI
+                # process when the next epoch is still many minutes away.
+                seconds = int(tip["slotsToEpochEnd"] * cluster.slot_length)
+                delay = min(max_seconds - waited, max(5, min(60, seconds)))
+            elif cluster.g_query.get_epoch() >= target:
                 return True
         except Exception:  # noqa: BLE001
             pass
-        time.sleep(5)
-        waited += 5
+        time.sleep(delay)
+        waited += delay
     return False
 
 
