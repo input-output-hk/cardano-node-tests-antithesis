@@ -574,7 +574,11 @@ The checks impose no transaction latency or recovery deadline during faults.
 
 During terminal recovery, Antithesis no longer schedules the normal payment
 submitter and anytime observer. The eventual driver continues both operations
-with the same funds, lock and journal. Genesis already supplies voting keys to
+with the same funds, lock and journal. Only newly built recovery payments have
+their validity capped at 60 seconds. With production timing this frees a full
+journal after roughly six minutes instead of ten, including the expected
+immutable lag. Existing signed payments, funding and fan-out retain their
+original bounds. Genesis already supplies voting keys to
 the initial snapshots. Recovery allows four expected immutability intervals,
 derived from genesis `k / activeSlotsCoeff * slotLength`, with a minimum of
 24 five-second sleeps. At k=150, f=0.1 and slotLength=0.2 this is at most
@@ -593,6 +597,7 @@ exhausting the polling budget does not manufacture successful coverage.
 | `leios_transactions entered` | Reachable | isolated payment driver ran |
 | `leios_tx_tracking entered` | Reachable | certified-EB observer ran |
 | `leios_tx_recovery entered` | Reachable | Leios-only post-fault payment submission and observation ran |
+| `leios_tx_recovery_summary` | Sometimes (not required) | Last observed state, completion flag and peak counts across recovery attempts. Peaks can come from different batches and cannot prove certification. |
 | `leios_tx_recovery_aborted` | Unreachable | unexpected failure escaped the Leios recovery driver |
 | `leios_tx_recovery_exits_zero` | Always | Leios recovery driver completed through the SDK wrapper |
 | `leios_tx_certified_and_immutable` | Sometimes | a tracked payment belongs to an EB certified by an immutable ranking block, has the expected serialized size, and has the exact expected immutable output; emitted false before evidence is available |

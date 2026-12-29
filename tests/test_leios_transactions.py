@@ -284,7 +284,8 @@ class CertifiedPayments(unittest.TestCase):
             state = {}
             checkpoints = []
 
-            def broadcast(_cluster, journal):
+            def broadcast(_cluster, journal, *, recovery):
+                assert not recovery
                 checkpoints.append(
                     (journal.get("tracking_started"), journal.get("cursors", {}).get(str(path)))
                 )
@@ -302,6 +303,26 @@ class CertifiedPayments(unittest.TestCase):
                 self.assertEqual(submitter.main(), 0)
                 send.assert_called_once()
             self.assertEqual(checkpoints, [(True, [path.stat().st_ino, path.stat().st_size])])
+
+    def test_only_new_terminal_payments_use_shorter_validity(self) -> None:
+        cluster = mock.Mock(epoch_length=15000, slot_length=0.2)
+        cluster.g_query.get_tip.return_value = {"slot": 100}
+        cluster.g_query.get_utxo.return_value = [
+            mock.Mock(utxo_hash="split", amount=t.INPUT_AMOUNT)
+        ]
+        for terminal, expiry in ((False, 1600), (True, 400)):
+            state = {"fanout": {"txid": "split"}, "payments": [{"expiry": 900}]}
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                mock.patch.object(t, "ROOT", pathlib.Path(tmp)),
+                mock.patch.object(t, "account"),
+                mock.patch.object(t, "BATCH_SIZE", 1),
+                mock.patch.object(t, "save"),
+                mock.patch.object(t, "tx_reference", return_value=("ref", 123)),
+            ):
+                submitter.submit_payments(cluster, state, recovery=terminal)
+            assert cluster.g_transaction.build_tx.call_args.kwargs["invalid_hereafter"] == expiry
+            assert [p["expiry"] for p in state["payments"]] == [900, expiry]
 
 
 if __name__ == "__main__":

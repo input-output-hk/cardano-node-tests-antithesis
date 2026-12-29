@@ -78,12 +78,13 @@ class LeiosRecovery(unittest.TestCase):
             if self.observe.call_count == 1:
                 self.state["payments"] = []
             else:
-                self.assertEqual(self.state["payments"], ["fresh"])
+                self.assertEqual(self.state["payments"], [{"expiry": 301}])
                 self.state["complete"] = True
 
-        def submit():
+        def submit(*, recovery: bool):
+            assert recovery
             self.assertEqual(self.state["payments"], [])
-            self.state["payments"] = ["fresh"]
+            self.state["payments"] = [{"expiry": 301}]
 
         self.observe.side_effect, self.submit.side_effect = observe, submit
         self.assertEqual(recovery.main(), 0)
@@ -104,11 +105,30 @@ class LeiosRecovery(unittest.TestCase):
         self.assertEqual(self.submit.call_count, 2)
         self.assertEqual(self.sleep.call_count, 2)
         self.assertFalse(self.state.get("complete", False))
-        self.sdk.sometimes.assert_called_once_with(
-            False, "leios_tx_certified_and_immutable", mock.ANY
+        self.sdk.sometimes.assert_any_call(False, "leios_tx_certified_and_immutable", mock.ANY)
+        self.sdk.sometimes.assert_called_with(
+            True, "leios_tx_recovery_summary", mock.ANY, must_hit=False
         )
+        summary = self.sdk.sometimes.call_args.args[2]
+        assert not summary["complete"]
+        assert summary["attempts"] == 3
+        assert summary["peak_counts"]["payments"] == 1
         self.sdk.always.assert_not_called()
         self.make_cluster.assert_not_called()
+
+    def test_summary_retains_evidence_after_batch_retirement(self) -> None:
+        self.state["payments"] = [{"ebs": {"eb": 1}, "included": True}]
+
+        def observe() -> None:
+            if self.observe.call_count == 2:
+                self.state["payments"] = []
+
+        self.observe.side_effect = observe
+        assert recovery.main() == 0
+        summary = self.sdk.sometimes.call_args.args[2]
+        assert summary["last"]["payments"] == 0
+        assert summary["peak_counts"]["payments_in_eb"] == 1
+        assert summary["peak_counts"]["immutable_payments"] == 1
 
 
 if __name__ == "__main__":

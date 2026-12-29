@@ -12,16 +12,20 @@ import helper_sdk as sdk
 from cardano_clusterlib import clusterlib
 
 
-def submit_payments(cluster: clusterlib.ClusterLib, state: dict, workload: object = t) -> None:
+def submit_payments(
+    cluster: clusterlib.ClusterLib, state: dict, workload: object = t, *, recovery: bool = False
+) -> None:
     """Build payments using the caller's accounts, bounds and durable journal.
 
     The storage scenario supplies its own namespace; the default preserves the
     existing certified-payment workload's behavior.
     """
-    _submit_payments(cluster, state, workload)
+    _submit_payments(cluster, state, workload, recovery=recovery)
 
 
-def _submit_payments(cluster: clusterlib.ClusterLib, state: dict, t: object) -> None:
+def _submit_payments(
+    cluster: clusterlib.ClusterLib, state: dict, t: object, *, recovery: bool
+) -> None:
     source, recipient = t.account(cluster, "source"), t.account(cluster, "recipient")
     tip = cluster.g_query.get_tip()
     expiry = tip["slot"] + min(cluster.epoch_length, 1500)
@@ -88,6 +92,11 @@ def _submit_payments(cluster: clusterlib.ClusterLib, state: dict, t: object) -> 
         if immutable["slot"] >= fanout["expiry"]:
             del state["fanout"]
         return
+    # Once faults stop, give new payments a minute to land. Earlier expiry
+    # frees journal slots for another burst *only after* immutable expiry.
+    # Funding, fan-out and already signed transactions retain their bounds.
+    if recovery:
+        expiry = min(expiry, tip["slot"] + max(1, int(60 / cluster.slot_length)))
     # Build all first, then journal every signed tx before any broadcast.
     metadata = t.ROOT / "metadata.json"
     metadata.write_text(json.dumps({"0": ["e" * 64] * 200}))
@@ -133,7 +142,7 @@ def _submit_payments(cluster: clusterlib.ClusterLib, state: dict, t: object) -> 
             cluster.g_transaction.submit_tx_bare(tx_file=payment["signed"])
 
 
-def main() -> int:
+def main(*, recovery: bool = False) -> int:
     if not t.enabled():
         return 0
     sdk.reachable("leios_transactions entered")
@@ -152,7 +161,7 @@ def main() -> int:
                     with contextlib.suppress(Exception):
                         cluster.g_transaction.submit_tx_bare(tx_file=payment["signed"])
             if len(state.get("payments", [])) < t.MAX_PAYMENTS:
-                submit_payments(cluster, state)
+                submit_payments(cluster, state, recovery=recovery)
         except Exception as exc:  # noqa: BLE001
             sdk.sometimes(
                 True, "leios_tx_submission_unavailable", {"error": str(exc)}, must_hit=False

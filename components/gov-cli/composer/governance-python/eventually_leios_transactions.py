@@ -36,18 +36,36 @@ def main() -> int:
     if not g.SETUP_MARKER.exists():
         return 0
     checks = recovery_checks()
+    peaks: dict[str, int] = {}
+    last = None
     for attempt in range(checks + 1):
         # The normal observer retires expired records at the immutable bound.
         # Reuse its exact certificate/output checks, even after an earlier hit.
         observer.main()
         with t.locked() as state:
-            if state is not None and state.get("complete"):
-                return 0
+            if state is not None:
+                last = t.progress(state)
+                for key in ("payments", "payments_in_eb", "immutable_payments", "certificates"):
+                    peaks[key] = max(peaks.get(key, 0), last[key])
+                if state.get("complete"):
+                    break
         # Earlier payments may have expired or landed in ordinary ranking
         # blocks before the committee was ready. Observation alone is not enough.
         if attempt < checks:
-            submitter.main()
+            submitter.main(recovery=True)
             time.sleep(POLL_SECONDS)
+    # Keep one diagnostic per recovery even if the last batch expired.
+    sdk.sometimes(
+        True,
+        "leios_tx_recovery_summary",
+        {
+            "attempts": attempt + 1,
+            "complete": bool(state and state.get("complete")),
+            "peak_counts": peaks,
+            "last": last,
+        },
+        must_hit=False,
+    )
     # Missing certification still fails the mandatory Sometimes property;
     # there is no new latency invariant imposed on transactions during faults.
     return 0
