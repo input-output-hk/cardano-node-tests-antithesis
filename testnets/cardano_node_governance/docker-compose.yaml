@@ -153,7 +153,7 @@ services:
   # Sleeping cardano-cli container holding the governance composer
   # drivers.
   gov-cli:
-    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-cli@sha256:962d7b87fe602395ec3de35735e146bd602d9faafb792c6944d70f30bbf8a60c
+    image: ghcr.io/saratomaz/cardano-node-tests-antithesis/gov-cli@sha256:1dcb44db25e74e8f6a7ad8b6730d76bb7db21ffde6c57c23b1ec3b9cad2972e9
     container_name: gov-cli
     hostname: gov-cli.example
     labels:
