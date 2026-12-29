@@ -268,16 +268,23 @@ claims, unavailable queries and stalled slots cannot count as success. Retry
 sleep is bounded using a loop counter; exhaustion fails an Always assertion.
 Conway retains its three-epoch budget and existing setup timing. In Leios,
 setup observes the guided action's immutable ratification and waits until its
-settlement boundary is at most two genesis-derived confirmation windows away
-before releasing faults. If optional setup already crossed settlement, an exact
-fresh immutable payout read is required instead. The terminal Leios budget is
+immutable settlement boundary is at most 1.5 genesis-derived confirmation
+windows away before releasing faults (2,250 slots or 450 seconds at production
+k). The live chain typically leads the immutable tip by one window, leaving
+roughly 150 seconds for faults before the live epoch changes. Setup shortens
+its last polling delay to target that window. If optional setup already
+crossed settlement, setup requires a fresh exact immutable payout read.
+The terminal Leios budget is
 four confirmation windows of settlement wait (20 minutes at production k), plus
 a separate query allowance of the same size. This keeps enactment reachable
 within a bounded terminal branch without changing k, epoch length, votes, or
 accounting checks.
 Quiet recovery backs off between epoch observations after ratification. Leios
-polls no faster than one quarter of its settlement window, including after query
-failures. Production k and epoch timing are unchanged.
+normally polls every quarter of its settlement window, including after query
+failures. A ratified withdrawal allows one earlier poll at the estimated
+immutable epoch boundary. The remaining polls share the remaining time, keeping
+the same five attempts and full settlement wait. Production k and epoch timing
+are unchanged.
 Leios continuous and terminal observers use finite CLI queries (at most five
 seconds, then a two-second kill grace, with a further process guard). They make
 one CLI attempt per query; retrying belongs to the observation loop. The source

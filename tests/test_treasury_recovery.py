@@ -142,7 +142,7 @@ class TreasuryRecovery(unittest.TestCase):
     def test_leios_prepared_epoch_boundary_settles_with_few_snapshots(self) -> None:
         self.cluster.epoch_length = 15_000
         self.cluster.slot_length = 0.2
-        self.tip.update(epoch=1, slot=27_000)
+        self.tip.update(epoch=1, slot=27_750)
 
         def snapshot(*_args):
             paid = self.tip["epoch"] == 2
@@ -157,14 +157,26 @@ class TreasuryRecovery(unittest.TestCase):
         recovery.treasury.gov_state.side_effect = lambda *_: (
             self.empty if self.tip["epoch"] == 2 else self.ratified
         )
-        with mock.patch.object(recovery.recovery, "leios_window", return_value=(3000, 1200)):
+        with mock.patch.object(recovery.recovery, "leios_window", return_value=(2250, 1200)):
             assert recovery.main() == 0
         self.sdk.always.assert_any_call(True, "treasury_withdrawal_recovered")
         self.sdk.always.assert_any_call(
             True, "treasury_withdrawal_payout_matches_ratification", mock.ANY
         )
         assert recovery.treasury.immutable_snapshot.call_count == 3
-        assert sum(c.args[0] for c in recovery.time.sleep.call_args_list) == 600
+        assert recovery.time.sleep.call_args_list == [mock.call(300), mock.call(150)]
+
+    def test_leios_stalled_near_boundary_only_shortens_one_poll(self) -> None:
+        self.cluster.epoch_length = 15_000
+        self.cluster.slot_length = 0.2
+        self.tip.update(epoch=1, slot=29_999)
+        with mock.patch.object(recovery.recovery, "leios_window", return_value=(2250, 1200)):
+            assert recovery.main() == 0
+        delays = [c.args[0] for c in recovery.time.sleep.call_args_list]
+        assert delays[0] == 5
+        assert len(delays) == 4
+        assert sum(delays) == 1200
+        self.sdk.always.assert_any_call(False, "treasury_withdrawal_recovered", mock.ANY)
 
     def test_leios_stalled_epoch_fails_within_the_prepared_recovery_horizon(self) -> None:
         self.cluster.epoch_length = 15_000
@@ -259,7 +271,7 @@ class TreasuryRecovery(unittest.TestCase):
             mock.patch.object(recovery.queries, "QueryBudget", return_value=budget),
         ):
             assert recovery.main() == 0
-        self.assertEqual(elapsed, 60)
+        assert elapsed == 38.6
         self.assertGreater(budget.remaining, 0)
         self.sdk.always.assert_any_call(True, "treasury_withdrawal_recovered")
 

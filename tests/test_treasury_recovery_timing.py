@@ -76,21 +76,22 @@ class RecoveryTiming(unittest.TestCase):
         self.assertEqual(self.sdk.mock_calls, [])
         self.sleep.assert_not_called()
 
-    def test_production_window_is_derived_from_actual_genesis(self):
-        self.assertEqual(r.leios_window(), (3000, 1200))
+    def test_production_window_is_derived_from_actual_genesis(self) -> None:
+        assert r.leios_window() == (2250, 1200)
 
-    def test_early_ratification_cannot_release_faults_with_a_fifty_minute_wait(self):
-        def observe(*args, **kw):
-            slot = 15037 if self.observe.call_count == 1 else 27000
-            return self.observation(slot)(*args, **kw)
+    def test_leios_waits_for_the_pre_enactment_window(self) -> None:
+        # Run 52511652717 released at 27004 with the live chain near 28484.
+        slots = iter((15037, 27004, 27749, 27750))
+
+        def observe(*args: object, **kw: object) -> bool:
+            return self.observation(next(slots))(*args, **kw)
 
         self.observe.side_effect = observe
-        self.assertTrue(r.prepare(self.cluster))
-        self.assertEqual(self.observe.call_count, 2)
-        self.sleep.assert_called_once_with(300)
+        assert r.prepare(self.cluster)
+        assert self.sleep.call_args_list == [mock.call(300), mock.call(746 * 0.2), mock.call(5)]
         ready = self.sdk.sometimes.call_args
-        self.assertTrue(ready.args[0])
-        self.assertEqual(ready.args[2]["immutable_slot"], 27000)
+        assert ready.args[0]
+        assert ready.args[2]["immutable_slot"] == 27750
 
     def test_query_failure_cannot_reuse_previous_ready_snapshot(self):
         self.observe.side_effect = OSError("query unavailable")

@@ -37,8 +37,9 @@ def main() -> int:
     remaining_seconds = (
         window[1] if window else RECOVERY_EPOCHS * cluster.epoch_length * cluster.slot_length
     )
-    checks = math.ceil(remaining_seconds / POLL_SECONDS)
+    checks = 4 if window else math.ceil(remaining_seconds / POLL_SECONDS)
     last_error = None
+    boundary_poll_used = False
     for attempt in range(checks + 1):
         observation: dict = {}
         try:
@@ -72,10 +73,23 @@ def main() -> int:
             break
         poll = recovery.poll_seconds(cluster, observation)
         if window:
-            # Keep the full settlement wait: successful queries must not spend
-            # the time needed for the next epoch to become immutable. Bound
-            # query work separately, with at most four regular poll intervals.
-            poll = max(poll, window[1] / 4)
+            # Allow one earlier snapshot at the expected immutable boundary.
+            # A stalled tip or failed query must not trigger rapid polling.
+            # Spread the remaining time over the remaining intervals so
+            # the last snapshot still covers the full wait with five reads.
+            intervals_left = checks - attempt
+            interval = remaining_seconds / intervals_left
+            poll = max(poll, interval)
+            if (
+                not boundary_poll_used
+                and intervals_left > 1
+                and observation.get("ratified_epoch") is not None
+                and observation["ratified_epoch"] == observation["immutable_epoch"]
+            ):
+                slots = cluster.epoch_length - observation["immutable_slot"] % cluster.epoch_length
+                if slots * cluster.slot_length < interval:
+                    poll = max(POLL_SECONDS, slots * cluster.slot_length)
+                    boundary_poll_used = True
         delay = min(remaining_seconds, poll)
         time.sleep(delay)
         remaining_seconds -= delay

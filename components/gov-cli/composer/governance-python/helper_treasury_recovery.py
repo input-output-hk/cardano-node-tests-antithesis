@@ -21,12 +21,12 @@ def leios_window() -> tuple[int, float] | None:
     if int(genesis["protocolParams"]["protocolVersion"]["major"]) < 12:
         return None
     window_slots = math.ceil(genesis["securityParam"] / genesis["activeSlotsCoeff"])
-    # Start faults no more than two confirmation windows before enactment.
-    # Four windows then cover the boundary, immutability, and retry overhead.
-    return 2 * window_slots, max(120, 4 * window_slots * genesis["slotLength"])
+    # The immutable tip typically trails the live chain by one window.
+    # Leave another half window for faults before the live epoch changes.
+    return window_slots + window_slots // 2, max(120, 4 * window_slots * genesis["slotLength"])
 
 
-def poll_seconds(cluster: clusterlib.ClusterLib, observation: dict) -> float:
+def poll_seconds(cluster: clusterlib.ClusterLib, observation: dict, *, margin: int = 0) -> float:
     if observation.get("ratified_epoch") is None or observation.get("waiting_reason") not in (
         "immutable_proposal_live",
         "volatile_proposal_live",
@@ -34,6 +34,8 @@ def poll_seconds(cluster: clusterlib.ClusterLib, observation: dict) -> float:
     ):
         return POLL_SECONDS
     remaining_slots = cluster.epoch_length - observation["immutable_slot"] % cluster.epoch_length
+    # During setup, wake at the start of the fault window, before enactment.
+    remaining_slots -= margin
     return max(
         POLL_SECONDS,
         min(remaining_slots * cluster.slot_length, cluster.epoch_length * cluster.slot_length / 10),
@@ -87,7 +89,7 @@ def prepare(cluster: clusterlib.ClusterLib) -> bool:
             print(f"Leios treasury recovery preparation will retry: {exc}", file=sys.stderr)
         if remaining <= 0:
             break
-        delay = min(remaining, poll_seconds(cluster, observation))
+        delay = min(remaining, poll_seconds(cluster, observation, margin=margin))
         time.sleep(delay)
         remaining -= delay
     sdk.unreachable("leios_treasury_recovery_setup_failed")
