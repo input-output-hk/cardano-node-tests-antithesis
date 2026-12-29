@@ -47,8 +47,8 @@ re-runs without it.
 | `governance_registration_submitted` | Sometimes | main registration tx submitted |
 | `committee_active_after_setup` | Sometimes | ≥1 CC member active right after setup |
 | `dreps_registered_after_setup` | Sometimes | ≥1 DRep registered right after setup |
-| `payment_pool_funded` | Sometimes | the shared payment-address pool got funded |
-| `payment_pool_funding_failed` | Unreachable | funding the payment pool failed |
+| `payment_pool_funded` | Sometimes | setup observed the configured lovelace output at every payment address |
+| `payment_pool_funding_failed` | Unreachable | setup could not verify the full pool. Details include the last observed funded count, expected count, signed transaction availability and last exception if any. Retries reuse the saved signed transaction. |
 | `governance_setup_complete` | Sometimes | setup finished end to end |
 | `leios_pool_keys_seeded` | Sometimes, Leios only | every genesis-registered producer's voting key matches its staged BLS verification key before governance setup; p1 is excluded only in the opt-in rotation run |
 | `leios_pool_keys_active` | Sometimes, Leios only | every producer's active ledger voting key matches its staged BLS verification key after setup; in the rotation run this includes p1's on-chain registration |

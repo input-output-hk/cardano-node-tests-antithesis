@@ -62,8 +62,8 @@ def reachable(assert_id: str) -> None:
     _assert(assert_id, "Reachable", "reachability", True)
 
 
-def unreachable(assert_id: str) -> None:
-    _assert(assert_id, "AlwaysOrUnreachable", "always", False)
+def unreachable(assert_id: str, details: dict | None = None) -> None:
+    _assert(assert_id, "AlwaysOrUnreachable", "always", False, details)
 
 
 def sometimes(

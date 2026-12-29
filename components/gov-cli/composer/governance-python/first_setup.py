@@ -32,6 +32,7 @@ its own first_ script.
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import pathlib
 import sys
@@ -52,6 +53,11 @@ from cardano_clusterlib import clusterlib
 
 DREP_DELEGATED = 500_000_000_000
 SPECIAL_DELEGATED = DREP_DELEGATED
+# A lagging Leios relay exhausted clusterlib's 20 attempts in about 10 minutes.
+# Allow 15 minutes of polling even when slots stall, with a final read-only check.
+PAYMENT_POLL_SECONDS = 5
+PAYMENT_POLLS = 900 // PAYMENT_POLL_SECONDS
+PAYMENT_RETRY_POLLS = 30 // PAYMENT_POLL_SECONDS
 
 
 def _leios_public_key(params: dict) -> str | None:
@@ -485,6 +491,82 @@ def _prepare_treasury_payout(cluster: clusterlib.ClusterLib) -> bool:
     return False
 
 
+def _payment_addresses(cluster: clusterlib.ClusterLib, *, signed: bool) -> list[str]:
+    addresses = []
+    for i in range(g.NUM_PAYMENT_ADDRS):
+        name = f"addr_{i}"
+        addr = g.PAYMENT_POOL / f"{name}.addr"
+        vkey = addr.with_suffix(".vkey")
+        skey = addr.with_suffix(".skey")
+        if not (vkey.is_file() and skey.is_file()):
+            if signed or addr.exists() or vkey.exists() or skey.exists():
+                msg = f"incomplete payment credentials for {name}"
+                raise ValueError(msg)
+            cluster.g_address.gen_payment_key_pair(key_name=name, destination_dir=g.PAYMENT_POOL)
+        if not addr.exists():
+            if signed:
+                msg = f"missing address for signed payment to {name}"
+                raise ValueError(msg)
+            cluster.g_address.gen_payment_addr(
+                addr_name=name, payment_vkey_file=vkey, destination_dir=g.PAYMENT_POOL
+            )
+        addresses.append(addr.read_text().strip())
+    if not all(addresses) or len(set(addresses)) != len(addresses):
+        msg = "empty or duplicate payment address"
+        raise ValueError(msg)
+    return addresses
+
+
+def _fund_payment_pool(cluster: clusterlib.ClusterLib) -> bool:
+    # One atomic fan-out. A lost submit response must never produce a second spend.
+    signed = g.PAYMENT_POOL / "funding.signed"
+    details = {"expected": g.NUM_PAYMENT_ADDRS, "funded": None, "stage": "credentials"}
+    try:
+        g.PAYMENT_POOL.mkdir(parents=True, exist_ok=True)
+        with (g.PAYMENT_POOL / "funding.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            addresses = _payment_addresses(cluster, signed=signed.exists())
+            outputs = [clusterlib.TxOut(address=a, amount=g.PAYMENT_ADDR_FUND) for a in addresses]
+            for attempt in range(PAYMENT_POLLS + 1):
+                if attempt:
+                    time.sleep(PAYMENT_POLL_SECONDS)
+                try:
+                    details["stage"] = "query"
+                    utxos = cluster.g_query.get_utxo(address=addresses) if addresses else []
+                    funded = {
+                        u.address
+                        for u in utxos
+                        if u.coin == "lovelace" and u.amount == g.PAYMENT_ADDR_FUND
+                    }
+                    details["funded"] = len(funded)
+                    if funded == set(addresses):
+                        sdk.sometimes(True, "payment_pool_funded", {"funded": len(funded)})
+                        return True
+                    # Never create a replacement for a partial or uncertain payment.
+                    if utxos or attempt % PAYMENT_RETRY_POLLS or attempt == PAYMENT_POLLS:
+                        continue
+                    if signed.exists():
+                        details["stage"] = "rebroadcast"
+                        cluster.g_transaction.submit_tx_bare(tx_file=signed)
+                    else:
+                        details["stage"] = "build_and_submit"
+                        g.build_sign_submit(
+                            cluster,
+                            "fund_payment_pool_" + g.unique_token(),
+                            txouts=outputs,
+                            submission_file=signed,
+                            wait_for_confirmation=False,
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    details["last_error"] = f"{details['stage']}: {type(exc).__name__}: {exc}"[:600]
+    except Exception as exc:  # noqa: BLE001
+        details["last_error"] = f"{type(exc).__name__}: {exc}"[:600]
+    details["signed"] = signed.exists()
+    print(f"payment pool funding failed: {details}", file=sys.stderr)
+    sdk.unreachable("payment_pool_funding_failed", details)
+    return False
+
+
 def main() -> int:
     sdk.reachable("first_setup entered")
     g.ensure_dirs()
@@ -637,29 +719,7 @@ def main() -> int:
         dreps = len(cluster.g_query.get_drep_state() or [])
     sdk.sometimes(dreps >= 1, "dreps_registered_after_setup")
 
-    # Generate and fund a pool of payment addresses for the parallel drivers.
-    pool_dir = g.PAYMENT_POOL
-    pool_dir.mkdir(parents=True, exist_ok=True)
-    pool_txouts = []
-    for i in range(g.NUM_PAYMENT_ADDRS):
-        keys = cluster.g_address.gen_payment_key_pair(
-            key_name=f"addr_{i}",
-            destination_dir=str(pool_dir),
-        )
-        addr = cluster.g_address.gen_payment_addr(
-            addr_name=f"addr_{i}",
-            payment_vkey_file=keys.vkey_file,
-            destination_dir=str(pool_dir),
-        )
-        (pool_dir / f"addr_{i}.addr").write_text(addr + "\n")
-        pool_txouts.append(clusterlib.TxOut(address=addr, amount=g.PAYMENT_ADDR_FUND))
-    try:
-        g.build_sign_submit(cluster, "fund_payment_pool", txouts=pool_txouts)
-        sdk.sometimes(True, "payment_pool_funded")
-        print(f"payment pool funded ({g.NUM_PAYMENT_ADDRS} addresses)", file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001
-        print(f"payment pool funding failed: {exc}", file=sys.stderr)
-        sdk.unreachable("payment_pool_funding_failed")
+    if not _fund_payment_pool(cluster):
         return 1
 
     if not storage_setup.prepare():
