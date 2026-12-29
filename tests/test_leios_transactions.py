@@ -284,7 +284,7 @@ class CertifiedPayments(unittest.TestCase):
             state = {}
             checkpoints = []
 
-            def broadcast(_cluster, journal, *, recovery):
+            def broadcast(_cluster: object, journal: dict, *, recovery: bool) -> None:
                 assert not recovery
                 checkpoints.append(
                     (journal.get("tracking_started"), journal.get("cursors", {}).get(str(path)))

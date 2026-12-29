@@ -59,9 +59,9 @@ class BoundedVoting(unittest.TestCase):
 
     def test_early_confirmation_retains_the_slow_chain_budget(self) -> None:
         c = p.make_cluster(early_confirmation=True)
-        c.g_query.get_utxo.return_value = ["unspent"]
-        with self.assertRaises(TimeoutError):
-            c.g_transaction.submit_tx("same.signed", ["input"])
+        # The input is consumed only at the final check, after 60 seconds.
+        c.g_query.get_utxo.side_effect = [["unspent"]] * p.SUBMISSION_CHECKS + [[]]
+        assert c.g_transaction.submit_tx("same.signed", ["input"]) == "signed-id"
         assert sum(call.args[0] for call in p.time.sleep.call_args_list) == 60
         self.original_cli.assert_called_once()
 
