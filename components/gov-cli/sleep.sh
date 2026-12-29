@@ -12,6 +12,10 @@
 # transaction build can verify the anchor hash without external network
 # access (required in Antithesis's isolated environment).
 
+if [[ ${GOV_COMMAND_ERA:-conway} == dijkstra ]]; then
+    python3 /opt/antithesis/test/v1/governance/helper_template.py || exit 1
+fi
+
 ANCHOR_DIR=/tmp/anchor
 mkdir -p "$ANCHOR_DIR"
 printf '{"body":{"title":"antithesis governance workload"}}' > "$ANCHOR_DIR/governance.json"
