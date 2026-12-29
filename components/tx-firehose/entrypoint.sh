@@ -136,6 +136,19 @@ done
 [ -n "$SLOT" ] || fatal "node did not answer with a slot > 0 within the wait budget"
 log "node is answering (slot ${SLOT})"
 
+# The governance template cannot start faulted workloads before epoch 1.
+# Avoid generating load throughout epoch 0. Derive a single startup delay
+# from the relay tip; a later restart or an explicit local override skips it.
+if [ "$MAJOR" -ge 12 ] && [ -z "${TX_FIREHOSE:-}" ]; then
+    DELAY=$(jq -r --argjson slot "$SLOT" \
+        '[(.epochLength - $slot) * .slotLength, 0] | max | floor' "$GENESIS") \
+        || fatal "cannot calculate epoch 1 from $GENESIS"
+    if [ "$DELAY" -gt 0 ]; then
+        log "deferring automatic load for ${DELAY}s until epoch 1"
+        sleep "$DELAY"
+    fi
+fi
+
 # Genesis initialFunds are in the ledger from slot 0, so once the node
 # serves queries the funds are there. tx-firehose exits non-zero if the
 # address has no UTxO, so check it here to get a clear message instead.

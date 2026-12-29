@@ -219,6 +219,12 @@ idling in Conway. That is deliberate - a second env switch flipped
 alongside `PROTOCOL_VERSION` could disagree with it, silently either
 losing the Leios coverage or putting load on the Conway baseline.
 
+Automatic Leios load starts around epoch 1. The entrypoint estimates the
+remaining seconds once from the first relay slot and genesis, without waiting
+for a governance marker. This skips load during initial registrations while
+leaving almost another epoch for warm-up before normal fault injection.
+Restarting after epoch 0 or explicitly setting `TX_FIREHOSE=true` skips the delay.
+
 | Knob | Default | Effect |
 |---|---|---|
 | `TX_FIREHOSE` | unset | `true`/`false` forces the gate, overriding the genesis. Passed through from the environment, so `TX_FIREHOSE=false docker compose up` works locally |
