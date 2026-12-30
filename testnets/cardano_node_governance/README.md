@@ -317,11 +317,10 @@ volumes (`gov-data`, `gov-state`).
 
 ## Governance operations (gov-cli drivers)
 
-On Leios, the gov-cli entrypoint removes execute permissions from disabled
-optional commands before renaming them with the `helper_disabled_` prefix. This keeps
-inactive recovery commands from ending timelines. BLS registration, BLS
-rotation, storage, Plutus and Dijkstra each use their own opt-in flag.
-The Conway template is unchanged.
+Test Composer can schedule commands discovered in the image before container
+startup. Keep every driver at its original executable path. BLS registration,
+BLS rotation, storage, Plutus and Dijkstra check their own opt-in flags and
+exit successfully without emitting workload assertions when disabled.
 
 Each logical cardano-cli operation is a separate composer driver
 (`components/gov-cli/composer/governance-python/`):

@@ -12,9 +12,8 @@
 # transaction build can verify the anchor hash without external network
 # access (required in Antithesis's isolated environment).
 
-if [[ ${GOV_COMMAND_ERA:-conway} == dijkstra ]]; then
-    python3 /opt/antithesis/test/v1/governance/helper_template.py || exit 1
-fi
+# Composer can schedule paths discovered in the image before startup.
+# Keep them executable. Each optional driver checks its own flag.
 
 ANCHOR_DIR=/tmp/anchor
 mkdir -p "$ANCHOR_DIR"
