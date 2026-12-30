@@ -109,7 +109,29 @@ class TreasuryRecovery(unittest.TestCase):
             c.args[:2] == (True, "treasury_withdrawal_enacted_correctly")
             for c in self.sdk.sometimes.call_args_list
         )
-        self.sdk.sometimes.assert_any_call(False, "treasury_withdrawal_enacted_correctly")
+        self.sdk.sometimes.assert_any_call(
+            False,
+            "treasury_withdrawal_enacted_correctly",
+            {"stage": "recovery", "waiting_reason": "awaiting_snapshot"},
+        )
+
+    def test_leios_pending_snapshot_explains_why_payment_is_not_confirmed(self) -> None:
+        with (
+            mock.patch.object(recovery.g, "GOV_COMMAND_ERA", "dijkstra"),
+            mock.patch.object(recovery.recovery, "leios_window", return_value=(2250, 1200)),
+        ):
+            assert recovery.main() == 0
+        waiting = [
+            c.args[2]
+            for c in self.sdk.sometimes.call_args_list
+            if c.args[:2] == (False, "treasury_withdrawal_enacted_correctly")
+            and c.args[2].get("waiting_reason") == "immutable_proposal_live"
+        ]
+        assert waiting
+        assert waiting[-1]["stage"] == "recovery"
+        assert waiting[-1]["immutable_slot"] == self.tip["slot"]
+        assert waiting[-1]["delta"] == 0
+        assert waiting[-1]["expected"] == 10
 
     def test_missing_claim_is_not_success(self) -> None:
         (self.root / "recv_1.json").unlink()

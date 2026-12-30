@@ -25,6 +25,7 @@ def observe(
     live: dict,
     *,
     observation: dict | None = None,
+    stage: str = "setup",
 ) -> bool:
     """Check one claim and return whether an exact terminal payout was witnessed."""
     if "txid" not in record:
@@ -55,6 +56,7 @@ def observe(
     else:
         waiting_reason = None
     details = {
+        "stage": stage,
         "txid": txid,
         "ix": ix,
         "receiver": idx,
@@ -71,6 +73,13 @@ def observe(
     if observation is not None:
         observation.update(details)
     sdk.always(0 <= delta <= expected, "treasury_withdrawal_no_overpay", details)
+    if (
+        waiting_reason
+        and idx == treasury.GUIDED_RECEIVER
+        and stage != "setup"
+        and g.GOV_COMMAND_ERA == "dijkstra"
+    ):
+        sdk.sometimes(False, "treasury_withdrawal_enacted_correctly", details)
 
     if is_ratified:
         # This is the ledger's stake-weighted DRep + CC decision, not a
@@ -125,7 +134,11 @@ def main() -> int:
         return 0
     # Register even if no proposal ever reaches the corresponding phase.
     sdk.sometimes(False, "treasury_withdrawal_ratified")
-    sdk.sometimes(False, "treasury_withdrawal_enacted_correctly")
+    sdk.sometimes(
+        False,
+        "treasury_withdrawal_enacted_correctly",
+        {"stage": "anytime", "waiting_reason": "awaiting_snapshot"},
+    )
     # Natural expiry can outlive the production three-hour budget. Keep the
     # observation visible without requiring an impossible coverage hit.
     sdk.sometimes(False, "treasury_withdrawal_resolved_without_payout", must_hit=False)
@@ -150,7 +163,7 @@ def main() -> int:
                 if record is None:
                     continue
                 try:
-                    observe(cluster, idx, record, live)
+                    observe(cluster, idx, record, live, stage="anytime")
                 except Exception as exc:  # noqa: BLE001
                     print(f"treasury claim {idx} snapshot unavailable: {exc}", file=sys.stderr)
                     sdk.sometimes(True, "treasury_withdrawal_query_unavailable")

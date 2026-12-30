@@ -28,7 +28,11 @@ def main() -> int:
     if not g.SETUP_MARKER.exists():
         return 0
     sdk.sometimes(False, "treasury_withdrawal_ratified")
-    sdk.sometimes(False, "treasury_withdrawal_enacted_correctly")
+    sdk.sometimes(
+        False,
+        "treasury_withdrawal_enacted_correctly",
+        {"stage": "recovery", "waiting_reason": "awaiting_snapshot"},
+    )
     # A counter bounds elapsed sleep even if the node stops advancing slots.
     # Derive the budget from genesis; no change to k or production epoch timing.
     window = recovery.leios_window()
@@ -57,6 +61,7 @@ def main() -> int:
                         record,
                         treasury.gov_state(cluster),
                         observation=observation,
+                        stage="recovery",
                     ):
                         sdk.always(True, "treasury_withdrawal_recovered")
                         return 0

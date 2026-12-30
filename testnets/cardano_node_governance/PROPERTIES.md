@@ -246,7 +246,7 @@ do not add queries or change the accounting predicates or coverage requirements.
 | `treasury_withdrawal_query_progress` | Sometimes, optional; Leios observers only | query name, immutable/volatile target, start/finish phase and remaining query budget; diagnostic only |
 | `treasury_withdrawal_slot_reclaimed_after_abandonment` | Sometimes | a funds-receiving claim outlived a create-driver process that died mid-submit, and was self-healed |
 | `treasury_withdrawal_ratified` | Sometimes | the ledger reports a tracked treasury action ratified at the immutable tip |
-| `treasury_withdrawal_enacted_correctly` | Sometimes | an immutable, terminal withdrawal's recipient balance increased by exactly the transferred amount |
+| `treasury_withdrawal_enacted_correctly` | Sometimes | an immutable, terminal withdrawal's recipient balance increased by exactly the transferred amount. The stage and waiting reason distinguish initial coverage registration (`awaiting_snapshot`) from a pending guided payout. |
 | `treasury_withdrawal_resolved_without_payout` | Sometimes (`must_hit=False`) | a withdrawal previously observed at the immutable tip expired and left both live and immutable sets with zero recipient balance delta |
 | `treasury_withdrawal_no_overpay` | **Always** | a pending or retained guided claim's immutable balance delta is between zero and its transfer amount |
 | `treasury_withdrawal_expired_no_payout` | **Always** | the isolated unvoted receiver remains unpaid after witnessed expiry, including on later checks |

@@ -195,7 +195,11 @@ class TreasuryFaultPaths(unittest.TestCase):
                 self.assertEqual(checker.main(), 0)
         self.journal["release_recv_slot"].assert_not_called()
         self.sdk.sometimes.assert_any_call(False, "treasury_withdrawal_ratified")
-        self.sdk.sometimes.assert_any_call(False, "treasury_withdrawal_enacted_correctly")
+        self.sdk.sometimes.assert_any_call(
+            False,
+            "treasury_withdrawal_enacted_correctly",
+            {"stage": "anytime", "waiting_reason": "awaiting_snapshot"},
+        )
         self.sdk.sometimes.assert_any_call(
             False, "treasury_withdrawal_resolved_without_payout", must_hit=False
         )
