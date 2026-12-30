@@ -32,6 +32,17 @@ class AnalysisIssue(unittest.TestCase):
         self.assertEqual(body.count(publisher.END), 1)
         self.assertTrue(body.startswith(marker))
 
+    def test_ticket_links_the_dashboard_when_no_triage_report_exists(self) -> None:
+        run = "a" * 32 + "-68-26"
+        evidence = {
+            **EVIDENCE,
+            "report": {"dashboard_run_id": run},
+            "test": {**EVIDENCE["test"], "acceptance": "accepted"},
+        }
+        _, _, body = self.report(evidence=evidence)
+        assert f"https://amaru-cardano.antithesis.com/run?run_id={run}#/properties" in body
+        assert "Moog accepted the request." in body
+
     def test_foreign_repository_or_empty_analysis_cannot_be_published(self):
         with self.assertRaisesRegex(ValueError, "different repository"):
             self.report(

@@ -52,6 +52,14 @@ def managed_report(evidence, analysis, repository, analysis_run, analysis_attemp
         sha = "unknown"
     marker = f"<!-- antithesis-copilot:{repository}:{run_id}:{attempt} -->"
     base = f"https://github.com/{repository}/actions/runs/"
+    link = collector.report_link(evidence.get("report", {}))
+    acceptance = test.get("acceptance")
+    wait = {
+        "accepted": "Moog accepted the request.",
+        "timed_out": "GitHub stopped waiting while the request was still pending.",
+        "rejected": "Moog rejected the request.",
+    }.get(str(acceptance), "")
+    source_details = "".join(f"- {item}\n" for item in (link, wait) if item)
     # AI Markdown is display data only. Avoid notifications/agent mentions and
     # prevent model text from impersonating the managed-section delimiters.
     analysis = collector.clean(analysis).replace("@", "＠").replace("<!--", "&lt;!--")
@@ -61,6 +69,7 @@ def managed_report(evidence, analysis, repository, analysis_run, analysis_attemp
         f"- [Antithesis source run]({base}{run_id}/attempts/{attempt})\n"
         f"- [Copilot analysis and evidence artifact]"
         f"({base}{analysis_run}/attempts/{analysis_attempt})\n"
+        f"{source_details}"
         f"- Mode: `{mode}` · Tested commit: `{sha}`\n\n"
         f"{analysis}\n\n{END}"
     )
