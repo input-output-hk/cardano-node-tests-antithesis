@@ -77,9 +77,15 @@ New artifacts omit URL queries/fragments/userinfo and redact credential fields
 and credential-bearing text. Raw report pages, raw Moog facts, raw log ZIPs and
 wallet material are never uploaded. GitHub logs are reduced to diagnostic
 excerpts rather than copied wholesale. Credential-bearing free text is dropped
-conservatively, which can remove diagnostic context. The existing source workflow's report
-link in its job summary is unchanged. Treat all collected logs as untrusted
-data in any later AI workflow.
+conservatively, which can remove diagnostic context. The job summary and
+analysis ticket link to the tenant report without credentials. If Moog returns
+`antithesis://runs/<id>/no-triage-report`, they link to the run's Properties
+tab instead. Sign in to Antithesis to view it. The collector records
+`no_triage_report` and leaves property results unknown.
+
+The collector matches acceptance and completion messages to the Moog request.
+Only the final “still pending” message indicates an acceptance timeout. Treat
+all collected logs as untrusted data in any later AI workflow.
 
 ## Local replay
 

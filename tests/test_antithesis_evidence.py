@@ -193,6 +193,32 @@ class ReportEvidence(unittest.TestCase):
                 self.assertEqual(result["properties"], [])
                 self.assertTrue(result["gaps"])
 
+    def test_dashboard_only_fact_survives_sanitizing_without_downloading(self) -> None:
+        run = "1" * 32 + "-68-26"
+        facts = self.root / "facts.json"
+        value = {
+            "testRunId": CONTEXT["test"]["request_id"],
+            "url": f"antithesis://runs/{run}/no-triage-report",
+            "outcome": "failure",
+            "phase": "finished",
+        }
+        facts.write_text(json.dumps([{"value": value}]))
+        with mock.patch.object(e.Downloader, "get") as get:
+            result = self.collect([record()], facts=facts)
+        get.assert_not_called()
+        assert result["test"]["outcome"] == "failure"
+        assert result["report"]["status"] == "no_triage_report"
+        assert result["properties"] == []
+        e.write_bundle(result, self.root)
+        assert f"run?run_id={run}#/properties" in (self.root / "summary.md").read_text()
+
+    def test_only_exact_tenant_links_are_rendered(self) -> None:
+        url = f"{e.TENANT}/report/abc/def-_.html"
+        assert url in e.report_link({"url": e.clean_url(url + "?auth=PRIVATE")})
+        assert not e.report_link({"url": url + "?auth=PRIVATE"})
+        assert not e.report_link({"url": "https://example.com/report/a/b.html"})
+        assert not e.report_link({"dashboard_run_id": "a" * 32 + "-68-26)@someone"})
+
     def test_inaccessible_report_is_recorded_without_signed_url_or_exception_leak(self):
         url = self.root / "private-url"
         url.write_text("https://tenant.antithesis.com/report/abc.html?auth=private-marker")
@@ -485,6 +511,24 @@ class LegacyMetadataFallback(unittest.TestCase):
                     github_logs_zip=root / "logs.zip",
                 )
             )
+
+    def test_wait_limit_announcement_is_not_a_timeout(self) -> None:
+        request = "b" * 64
+        script = f'timeout 18000 ./scripts/wait-for-test.sh "{request}"'
+        output = "waiting to be accepted (giving up after 1800s)...\naccepted\nfinished\nfailed"
+        result = self.finalize(legacy_logs() + shell_step(script, output))
+        assert result["test"]["acceptance"] == "accepted"
+        assert result["test"]["phase"] == "finished"
+        assert "giving up after" not in json.dumps(result)
+        assert result["test"]["outcome"] == "failure"
+
+    def test_only_the_matching_request_can_report_a_pending_timeout(self) -> None:
+        request = "b" * 64
+        script = f'./scripts/wait-for-test.sh "{request}"'
+        timeout = shell_step(script, "still pending after 1800s - giving up.")
+        assert self.finalize(legacy_logs() + timeout)["test"]["acceptance"] == "timed_out"
+        other = timeout.replace(request, "a" * 64)
+        assert "acceptance" not in self.finalize(legacy_logs() + other)["test"]
 
     def test_metadata_is_recovered_with_sources_but_properties_remain_unavailable(self):
         result = self.finalize(legacy_logs())

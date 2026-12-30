@@ -24,6 +24,8 @@ MIB = 1024 * 1024
 MAX_FILE = 32 * MIB
 MAX_TOTAL = 64 * MIB
 WORKFLOW = ".github/workflows/cardano-node-governance.yaml"
+TENANT = "https://amaru-cardano.antithesis.com"
+RUN_ID = r"[0-9a-f]{32}-[0-9]+-[0-9]+"
 URL = re.compile(r"https?://[^\s<>\"'`]+")
 SENSITIVE = re.compile(
     r"password|passphrase|mnemonic|authorization|(^|_)auth($|_)|authentication|auth.?header|private.?key|signing.?key|(^|_)skey|token|secret|wallet|cookie|credential|api.?key|access.?key",
@@ -44,6 +46,19 @@ def clean_url(value: str) -> str:
         return urllib.parse.urlunsplit((parsed.scheme, parsed.hostname or "", parsed.path, "", ""))
     except ValueError:
         return "[invalid URL redacted]"
+
+
+def report_link(report: dict) -> str:
+    """Rebuild only known tenant links after sanitizing the evidence."""
+    run_id = report.get("dashboard_run_id")
+    if isinstance(run_id, str) and re.fullmatch(RUN_ID, run_id):
+        return f"[Antithesis properties]({TENANT}/run?run_id={run_id}#/properties)"
+    url = report.get("url")
+    if isinstance(url, str) and re.fullmatch(
+        re.escape(TENANT) + r"/report/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.html", url
+    ):
+        return f"[Antithesis report]({url})"
+    return ""
 
 
 def clean(value, depth=0):
@@ -341,6 +356,13 @@ def collect_report(args):
         if args.report_url_file:
             url = read(args.report_url_file, MIB).decode().strip()
         if url:
+            dashboard = re.fullmatch(rf"antithesis://runs/({RUN_ID})/no-triage-report", url)
+            if dashboard:
+                # This points at an authenticated dashboard, not a downloadable
+                # report. Never infer property results or fetch it as HTML.
+                bundle["report"].update(status="no_triage_report", dashboard_run_id=dashboard[1])
+                msg = "No triage report supplied. Open the dashboard for properties."
+                raise EvidenceError(msg)
             host = urllib.parse.urlsplit(url).hostname or ""
             if not host.endswith(".antithesis.com"):
                 raise EvidenceError("Report URL is not an Antithesis tenant URL")
@@ -429,7 +451,9 @@ def collect_report(args):
                 for key in (
                     "LEIOS_STORAGE_CHECKS",
                     "LEIOS_BLS_CHECKS",
+                    "LEIOS_BLS_ROTATION_CHECKS",
                     "LEIOS_PLUTUS_CHECKS",
+                    "DIJKSTRA_CHECKS",
                 )
             }
             bundle["test"]["command_era"] = env.get("GOV_COMMAND_ERA", "unknown")
@@ -506,6 +530,17 @@ def log_metadata(lines, filename):
 
     for step in log_steps(lines):
         script = "\n".join(text for _, text in step["script"])
+        wait = re.search(r'\./scripts/wait-for-test\.sh "([0-9a-f]{64})"', script)
+        if wait:
+            for number, text in step["output"]:
+                # "waiting to be accepted (giving up after ...)" is a startup
+                # message. Only the terminal pending message proves a timeout.
+                if text in ("accepted", "rejected"):
+                    add("acceptance", text, number, "wait_step_stdout", wait[1])
+                elif re.fullmatch(r"still pending after \d+s - giving up\.", text):
+                    add("acceptance", "timed_out", number, "wait_step_stdout", wait[1])
+                elif text in ("finished", "already finished"):
+                    add("phase", "finished", number, "wait_step_stdout", wait[1])
         if 'echo "mode=$MODE" >> "$GITHUB_OUTPUT"' in script:
             for number, text in step["env"]:
                 match = re.fullmatch(r"  MODE: (conway|leios|leios-latest)", text)
@@ -566,9 +601,9 @@ def apply_log_metadata(bundle):
     test = bundle["test"]
     candidates = bundle["github_logs"].get("metadata_candidates", {})
     sources = test.setdefault("field_sources", {})
-    for field in ("request_id", "mode", "tested_commit", "outcome"):
+    for field in ("request_id", "mode", "tested_commit", "outcome", "acceptance", "phase"):
         observations = candidates.get(field, [])
-        if field in ("tested_commit", "outcome"):
+        if field in ("tested_commit", "outcome", "acceptance", "phase"):
             request_id = test.get("request_id")
             observations = [
                 x for x in observations if request_id and x.get("request_id") == request_id
@@ -609,7 +644,8 @@ def github_logs(data: bytes):
                 candidates.setdefault(field, []).extend(observations)
             for number, line in enumerate(lines, 1):
                 if not re.search(
-                    r"##\[error\]|outcome: (success|failure|unknown)|Process completed with exit|Error:|timed out|giving up|still pending",
+                    r"##\[error\]|outcome: (success|failure|unknown)|Process completed with exit"
+                    r"|Error:|timed out|still pending after \d+s - giving up\.",
                     line,
                     re.I,
                 ):
@@ -770,6 +806,9 @@ def write_bundle(bundle, output):
         "Nonpassing records can include platform diagnostics. This is not a root-cause classification.",
         "",
     ]
+    link = report_link(bundle["report"])
+    if link:
+        lines.extend([link, ""])
     for prop in nonpassing:
         label = html.escape(str(prop.get("group_id") or prop["property_id"])).replace("\n", " ")
         lines.append(f"- {label}")
@@ -789,6 +828,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     report = commands.add_parser("report")
+    report.add_argument("--step-summary", type=pathlib.Path)
     for name in ("context", "facts", "compose", "report-url-file", "offline-report"):
         report.add_argument("--" + name, type=pathlib.Path)
     report.add_argument("--max-chunks", type=int, choices=range(1, 9), default=3)
@@ -804,6 +844,10 @@ def main():
     try:
         bundle = collect_report(args) if args.command == "report" else finalize(args)
         write_bundle(bundle, args.output)
+        if args.command == "report" and args.step_summary:
+            link = report_link(bundle["report"])
+            with args.step_summary.open("a") as summary:
+                print(f"- {link or 'No usable Antithesis link supplied'}", file=summary)
     except (EvidenceError, OSError, ValueError, KeyError, TypeError) as exc:
         print(
             str(exc)
