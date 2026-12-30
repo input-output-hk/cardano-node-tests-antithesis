@@ -11,6 +11,7 @@ import collections.abc as cabc
 import contextlib
 import fcntl
 import json
+import math
 
 import helper_gov as g
 import helper_sdk as sdk
@@ -19,6 +20,12 @@ from cardano_clusterlib import clusterlib
 
 GUIDED_RECEIVER = 1
 EXPIRY_RECEIVER = 2
+
+
+def settlement_window(genesis: dict) -> tuple[int, int]:
+    """Return the expected immutable lag and setup margin in slots."""
+    lag = math.ceil(genesis["securityParam"] / genesis["activeSlotsCoeff"])
+    return lag, lag + lag // 2
 
 
 def observer_cluster(*, budget: queries.QueryBudget | None = None) -> clusterlib.ClusterLib:

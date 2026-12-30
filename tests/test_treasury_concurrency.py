@@ -70,6 +70,92 @@ class TreasuryConcurrency(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.sdk = checker.sdk
 
+    def guided_claim(self, era: str = "dijkstra") -> mock.Mock:
+        # Reproduce the immutable position at setup in run 52723876046.
+        self.enterContext(mock.patch.object(g, "GOV_COMMAND_ERA", era))
+        self.enterContext(mock.patch.object(treasury, "sdk", self.sdk))
+        self.cluster.genesis = {"securityParam": 150, "activeSlotsCoeff": 0.1}
+        self.cluster.epoch_length = 15000
+        self.cluster.slot_length = 0.2
+        self.tip.update(epoch=1, slot=27753)
+        self.action["expiresAfter"] = 10
+        self.state["proposals"] = [self.action]
+        assert g.claim_recv_slot(1, pre_balance=0, claimed_epoch=0)
+        g.complete_recv_slot(
+            1, txid="action", ix=0, recv_addr="receiver", transfer_amt=3312334, valid_until=16909
+        )
+        return self.enterContext(mock.patch.object(checker.time, "sleep"))
+
+    def settle(self, balance: int) -> None:
+        empty = {"proposals": [], "nextRatifyState": {"enactedGovActions": []}}
+        treasury.gov_state.return_value = empty
+        treasury.immutable_snapshot.return_value = ({"epoch": 2, "slot": 30300}, empty, balance)
+
+    def payouts(self) -> list[dict]:
+        return [
+            call.args[2]
+            for call in self.sdk.sometimes.call_args_list
+            if call.args[:2] == (True, "treasury_withdrawal_enacted_correctly")
+        ]
+
+    def test_anytime_can_confirm_payout_without_recovery(self) -> None:
+        sleep = self.guided_claim()
+
+        def cross_boundary(seconds: float) -> None:
+            self.assertAlmostEqual(seconds, 599.4)
+            with treasury.lock() as locked, treasury.receiver_lock(1) as held:
+                assert locked and held
+                self.settle(3312334)
+
+        sleep.side_effect = cross_boundary
+        assert checker.main() == 0
+        sleep.assert_called_once()
+        assert [p["stage"] for p in self.payouts()] == ["anytime_recheck"]
+        assert dict(g.pending_recv_slots())[1]["ratified_epoch"] == 1
+
+    def test_recheck_still_rejects_a_short_payment(self) -> None:
+        sleep = self.guided_claim()
+        sleep.side_effect = lambda _: self.settle(3312333)
+        assert checker.main() == 0
+        self.sdk.always.assert_any_call(
+            False, "treasury_withdrawal_payout_matches_ratification", mock.ANY
+        )
+        assert not self.payouts()
+
+    def test_stalled_immutable_tip_only_waits_once(self) -> None:
+        sleep = self.guided_claim()
+        assert checker.main() == 0
+        sleep.assert_called_once()
+        assert treasury.immutable_snapshot.call_count == 2
+        assert not self.payouts()
+
+    def test_unavailable_recheck_keeps_ratification_pending(self) -> None:
+        sleep = self.guided_claim()
+        treasury.gov_state.side_effect = [self.state, OSError("fault")]
+        assert checker.main() == 0
+        sleep.assert_called_once()
+        self.sdk.sometimes.assert_any_call(True, "treasury_withdrawal_query_unavailable")
+        assert dict(g.pending_recv_slots())[1]["ratified_epoch"] == 1
+        assert not self.payouts()
+
+    def test_recheck_does_not_follow_a_replaced_claim(self) -> None:
+        sleep = self.guided_claim()
+        sleep.side_effect = lambda _: g.complete_recv_slot(1, txid="replacement")
+        assert checker.main() == 0
+        sleep.assert_called_once()
+        treasury.immutable_snapshot.assert_called_once()
+
+    def test_conway_never_waits_for_a_recheck(self) -> None:
+        sleep = self.guided_claim("conway")
+        assert checker.main() == 0
+        sleep.assert_not_called()
+
+    def test_early_ratification_does_not_block_the_observer(self) -> None:
+        sleep = self.guided_claim()
+        self.tip["slot"] = 27749
+        assert checker.main() == 0
+        sleep.assert_not_called()
+
     def block_submit(self, _cluster: object, _name: str, **kwargs: object) -> str:
         callback = kwargs.get("before_submit")
         if callback:

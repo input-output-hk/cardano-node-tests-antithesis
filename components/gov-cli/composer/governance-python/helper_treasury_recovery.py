@@ -20,10 +20,10 @@ def leios_window() -> tuple[int, float] | None:
     genesis = json.loads((g.GOV_STATE_DIR / "shelley/genesis.json").read_text())
     if int(genesis["protocolParams"]["protocolVersion"]["major"]) < 12:
         return None
-    window_slots = math.ceil(genesis["securityParam"] / genesis["activeSlotsCoeff"])
+    window_slots, margin = treasury.settlement_window(genesis)
     # The immutable tip typically trails the live chain by one window.
     # Leave another half window for faults before the live epoch changes.
-    return window_slots + window_slots // 2, max(120, 4 * window_slots * genesis["slotLength"])
+    return margin, max(120, 4 * window_slots * genesis["slotLength"])
 
 
 def poll_seconds(cluster: clusterlib.ClusterLib, observation: dict, *, margin: int = 0) -> float:

@@ -204,6 +204,14 @@ an unchanged recipient balance. Never-included submissions do not count.
 The payout recipient and successfully expired receiver 2 remain reserved and
 are checked throughout the run for delayed or duplicate payments.
 
+On Leios, the anytime observer can confirm the guided payout even if the
+recovery command never runs. If the immutable tip is within the setup margin
+of the next epoch after ratification, the observer releases both locks and
+waits once (at most 600 virtual seconds with the current genesis). It then
+reacquires the locks, checks the action ID and repeats the same ledger checks
+with fresh snapshots. A stalled tip or unavailable query leaves the payout
+unconfirmed. Conway keeps its single observation per invocation.
+
 Expiry is observational (`must_hit=False`): at production k=150 each epoch
 lasts 50 minutes, and a proposal created after setup may remain live until
 epoch 5, beyond the three-hour moog budget. It stays visible when unexercised;

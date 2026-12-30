@@ -9,6 +9,7 @@ payment. Unavailable queries leave claims untouched for another tick.
 from __future__ import annotations
 
 import sys
+import time
 
 import helper_gov as g
 import helper_sdk as sdk
@@ -128,6 +129,37 @@ def observe(
     return paid
 
 
+def recheck_guided(cluster: clusterlib.ClusterLib, snapshot: dict) -> None:
+    """Give one ratified Leios claim a second read if recovery isn't scheduled."""
+    if not snapshot.get("waiting_reason") or snapshot.get("ratified_epoch") is None:
+        return
+    if snapshot["immutable_epoch"] != snapshot["ratified_epoch"]:
+        return
+    lag, margin = treasury.settlement_window(cluster.genesis)
+    remaining = cluster.epoch_length - snapshot["immutable_slot"] % cluster.epoch_length
+    if remaining > margin:
+        return
+
+    # Allow half a confirmation window for variation in block production.
+    # Never sleep under a lock or hold a receiver across the epoch boundary.
+    time.sleep((remaining + lag // 2) * cluster.slot_length)
+    idx = treasury.GUIDED_RECEIVER
+    with treasury.lock() as locked, treasury.receiver_lock(idx) as receiver_locked:
+        if not locked or not receiver_locked:
+            return
+        record = dict(g.pending_recv_slots()).get(idx)
+        if not record or (record.get("txid"), record.get("ix")) != (
+            snapshot["txid"],
+            snapshot["ix"],
+        ):
+            return
+        try:
+            observe(cluster, idx, record, treasury.gov_state(cluster), stage="anytime_recheck")
+        except Exception as exc:  # noqa: BLE001
+            print(f"treasury recheck unavailable: {exc}", file=sys.stderr)
+            sdk.sometimes(True, "treasury_withdrawal_query_unavailable")
+
+
 def main() -> int:
     sdk.reachable("treasury_withdrawal_enactment entered")
     if not g.SETUP_MARKER.exists():
@@ -143,6 +175,7 @@ def main() -> int:
     # observation visible without requiring an impossible coverage hit.
     sdk.sometimes(False, "treasury_withdrawal_resolved_without_payout", must_hit=False)
     cluster = treasury.observer_cluster()
+    guided: dict = {}
     with treasury.lock() as locked:
         if not locked:
             return 0
@@ -163,10 +196,21 @@ def main() -> int:
                 if record is None:
                     continue
                 try:
-                    observe(cluster, idx, record, live, stage="anytime")
+                    observe(
+                        cluster,
+                        idx,
+                        record,
+                        live,
+                        stage="anytime",
+                        observation=guided if idx == treasury.GUIDED_RECEIVER else None,
+                    )
                 except Exception as exc:  # noqa: BLE001
+                    if idx == treasury.GUIDED_RECEIVER:
+                        guided.clear()
                     print(f"treasury claim {idx} snapshot unavailable: {exc}", file=sys.stderr)
                     sdk.sometimes(True, "treasury_withdrawal_query_unavailable")
+    if g.GOV_COMMAND_ERA == "dijkstra":
+        recheck_guided(cluster, guided)
     return 0
 
 
